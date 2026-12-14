@@ -62,7 +62,8 @@ setup() {
 space() {
   local port=$(freeport); echo "$port" > "$W/run/space.port"
   say "B runs a Shoebox space on $port and lends it"
-  NODE_DEBUG=shoebox shoebox B space --space "$W/data/space" --port "$port" >"$W/out/space.log" 2>&1 &
+  # Started directly, not through the shoebox() function, so $! is the node process itself and cleanup stops it.
+  env $(node_env B) NODE_DEBUG=shoebox node "$REPO/shoebox.mjs" space --space "$W/data/space" --port "$port" </dev/null >"$W/out/space.log" 2>&1 &
   keep_pid space $!
   sleep 1
   sv B share "$port" --program shoebox-space --group "$(cat "$W/run/group")" 2>&1 | tail -3
@@ -112,18 +113,24 @@ backup() {
 restore() {
   local code=$(cat "$W/run/A/.shoebox/backup-to-Bea/code")
   rm -rf "$W/data/restore-C"
+  # Ann's laptop is gone. On one machine her svrngs must stop anyway: two accounts there get the same Connect port.
+  say "A's computer is gone: stop A's svrngs"; stop_pid nodeA; sleep 2
   say "C restores A's backup with only the code"
   shoebox C restore --code "$code" --from Bea --to "$W/data/restore-C" || return 1
   (cd "$W/data/restore-C$W/data/corpus" && sha256sum --quiet -c "$W/data/corpus.sha256") \
     && say "restored: all $(wc -l < "$W/data/corpus.sha256") files byte-exact" || say "FAIL: restored bytes differ"
   [ -e "$W/data/restore-C$W/data/corpus/.DS_Store" ] && say "FAIL: clutter was backed up" || say "clutter left out"
-  say "C again into the same folder (want a refusal):"; shoebox C restore --code "$code" --from Bea --to "$W/data/restore-C"
+  say "C again into the same folder (want a refusal):"
+  shoebox C restore --code "$code" --from Bea --to "$W/data/restore-C" && say "FAIL: it restored over a folder"
+  return 0
 }
 
 away() {
   say "more data, then B's svrngs is stopped partway through A's backup and started 20 s later"
   for i in $(seq 13 24); do head -c $((20 * 1024 * 1024)) /dev/urandom > "$W/data/corpus/large/l$i.bin"; done
   (cd "$W/data/corpus" && find . -type f ! -name .DS_Store -print0 | sort -z | xargs -0 sha256sum) > "$W/data/corpus.sha256"
+  # One machine again: C's Connect holds the port A needs, so C steps away and A comes back.
+  say "stop C's svrngs; start A's again"; stop_pid nodeC; start_node A; sleep 8
   local before=$(files_in_space)
   shoebox A backup "$W/data/corpus" --to Bea --once >"$W/out/away-cut.txt" 2>&1 & local run=$!
   until [ "$(files_in_space)" -ge $((before + 4)) ]; do sleep 0.2; done
@@ -137,6 +144,7 @@ away() {
   say "start B's svrngs again; A's next run goes on"
   start_node B; sleep 8; backup_once
   say "no cut upload left in the space: $(ls -A "$W/data/space/.incoming" | wc -l) (want 0)"
+  start_node C; sleep 8
   restore
 }
 
