@@ -59,7 +59,7 @@ const same = (a, b) =>
   a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
 
 // The real path of something that may not exist yet: its nearest existing parent, resolved, plus the rest.
-async function nearestReal(path) {
+export async function nearestReal(path) {
   const rest = [];
   let at = resolve(path);
   for (;;) {

@@ -27,14 +27,17 @@ const lines = (text) =>
     .map((line) => JSON.parse(line));
 
 // Our own RESTIC_* settings only: a stray RESTIC_PASSWORD_COMMAND in the shell would fight --password-file.
-function environment() {
-  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('RESTIC_')));
+function environment(secret) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('RESTIC_')));
+  return secret ? { ...env, RESTIC_PASSWORD: secret } : env;
 }
 
 export class Restic {
-  constructor(keep, bin = 'restic') {
+  // A friend's backup gives its repository's address and its password from the backup code, never a file.
+  constructor(keep, bin = 'restic', { repo, secret } = {}) {
     this.bin = bin;
-    this.repo = join(keep, 'repo');
+    this.repo = repo ?? join(keep, 'repo');
+    this.secret = secret;
     this.password = join(keep, 'password');
     this.cache = join(keep, 'cache');
   }
@@ -45,8 +48,7 @@ export class Restic {
       command,
       '--repo',
       this.repo,
-      '--password-file',
-      this.password,
+      ...(this.secret ? [] : ['--password-file', this.password]),
       '--cache-dir',
       this.cache,
       ...flags,
@@ -63,7 +65,7 @@ export class Restic {
       execFile(
         this.bin,
         args,
-        { cwd, env: environment(), maxBuffer: OUTPUT_LIMIT, encoding: 'utf8' },
+        { cwd, env: environment(this.secret), maxBuffer: OUTPUT_LIMIT, encoding: 'utf8' },
         (error, stdout, stderr) => {
           if (error?.code === 'ENOENT' && !cwd) return reject(new Error(`restic isn't installed. ${INSTALL}`));
           const code = error ? (typeof error.code === 'number' ? error.code : -1) : 0;
@@ -138,7 +140,7 @@ export class Restic {
   dump(id, path) {
     const args = this.args('dump', ['--no-lock'], [id, path]);
     trace('restic dump (%d arguments)', args.length);
-    return spawn(this.bin, args, { env: environment(), stdio: ['ignore', 'pipe', 'pipe'] });
+    return spawn(this.bin, args, { env: environment(this.secret), stdio: ['ignore', 'pipe', 'pipe'] });
   }
 
   // Only locks whose process is gone are removed; a live reader's or writer's stays.
