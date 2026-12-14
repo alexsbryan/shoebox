@@ -7,8 +7,8 @@ const trace = debuglog('shoebox');
 // A snapshot listing of a large folder is one JSON line per file; 512 MiB is far past any group folder.
 const OUTPUT_LIMIT = 512 * 1024 * 1024;
 const INSTALL =
-  'Install restic, then run this again: `brew install restic` on a Mac, ' +
-  '`sudo dnf install restic` on Fedora, `sudo pacman -S restic` on Arch.';
+  'Install it with your package manager (`brew install restic`, ' +
+  '`sudo apt install restic` and the like) or from https://restic.net, then run this again.';
 
 export class ResticFailed extends Error {
   constructor(command, code, stderr) {
