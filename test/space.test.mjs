@@ -58,6 +58,15 @@ test('rule 1: only the code opens a backup: the space lists none, short names ar
   const page = await host.text();
   assert.match(page, /1 backup, /);
   assert.ok(!page.includes(id));
+  // A page on another name that resolves here (DNS rebinding) is not the host: it reads nothing.
+  const rebound = await new Promise((done, fail) => {
+    const url = new URL(at);
+    request({ host: url.hostname, port: url.port, path: '/', headers: { host: `evil.example:${url.port}` } }, done)
+      .on('error', fail)
+      .end();
+  });
+  rebound.resume();
+  assert.equal(rebound.statusCode, 404);
   // A wrong name, a short one, or a path restic doesn't make: a 404 like any other, and nothing is made.
   const wrong = randomBytes(16).toString('hex');
   const name = pack.slice(5);

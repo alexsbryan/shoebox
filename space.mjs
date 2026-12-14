@@ -195,7 +195,9 @@ export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT 
     res.setHeader('cache-control', 'no-store');
     const { pathname, searchParams } = new URL(req.url, 'http://space');
     // svrngs sets x-svrngs-key on every request it carries, over whatever the asker sent; with none, it's the host.
-    const host = !req.headers['x-svrngs-key'];
+    // The host is also asked at this address by name, so a page on another name that resolves here reads nothing.
+    const local = [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`];
+    const host = !req.headers['x-svrngs-key'] && local.includes(req.headers.host);
     if (pathname === '/' && req.method === 'GET') {
       if (!host) {
         trace('a lent request asked for the space itself; it gets nothing (rule 1)');
