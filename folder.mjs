@@ -15,6 +15,8 @@ export class Refused extends Error {
   }
 }
 
+// The temporary name stage() writes under.
+export const isStaged = (name) => name.startsWith('.frontdoor-') && name.endsWith('.tmp');
 // Left out of snapshots and listings. Passed as --exclude flags: restic expands `$` in an exclude file, where `~$*` matched nothing.
 export const JUNK = [
   ['.DS_Store', (name) => name === '.DS_Store'],
@@ -23,7 +25,7 @@ export const JUNK = [
   ['*.swo', (name) => name.endsWith('.swo')],
   ['*.part', (name) => name.endsWith('.part')],
   ['*.crdownload', (name) => name.endsWith('.crdownload')],
-  ['.frontdoor-*.tmp', (name) => name.startsWith('.frontdoor-') && name.endsWith('.tmp')],
+  ['.frontdoor-*.tmp', (name) => isStaged(name)],
 ];
 export const JUNK_PATTERNS = JUNK.map(([pattern]) => pattern);
 export const isJunk = (name) => JUNK.some(([, test]) => test(name));

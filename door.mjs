@@ -18,7 +18,18 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { debuglog } from 'node:util';
-import { JUNK_PATTERNS, Refused, inside, isJunk, place, relPath, resolveIn, stage, writableDir } from './folder.mjs';
+import {
+  JUNK_PATTERNS,
+  Refused,
+  inside,
+  isJunk,
+  isStaged,
+  place,
+  relPath,
+  resolveIn,
+  stage,
+  writableDir,
+} from './folder.mjs';
 import { History } from './history.mjs';
 import { Restic } from './restic.mjs';
 
@@ -208,7 +219,17 @@ export class Door {
     return this.serial(() => this.#snapshot(why));
   }
 
-  start() {
+  // A write cut off by a crash leaves its temporary file in the folder, where it would reach everyone.
+  async sweepStaged() {
+    for (const entry of await readdir(this.folder, { withFileTypes: true, recursive: true })) {
+      if (!entry.isFile() || !isStaged(entry.name)) continue;
+      trace('removing %s, left by a write that did not finish', entry.name);
+      await rm(join(entry.parentPath, entry.name), { force: true });
+    }
+  }
+
+  async start() {
+    await this.sweepStaged();
     let timer = null;
     let first = 0;
     const fire = () => {

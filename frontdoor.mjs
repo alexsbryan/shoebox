@@ -76,7 +76,7 @@ async function runDoor(values) {
     if (error.code !== 'EADDRINUSE') throw error;
     throw new Error(`Port ${port} is taken. Is Front Door running already? Choose another with --port.`);
   });
-  door.start();
+  await door.start();
   const at = `http://${LOOPBACK}:${server.address().port}/`;
   if (values.preview) console.log(`Front Door preview: ${at} (example folder in ${previewBase})`);
   else {

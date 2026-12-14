@@ -214,12 +214,14 @@ test('the index is rebuilt from the repository when it is lost', async (t) => {
   assert.deepEqual(again.data, built);
 });
 
-test('the loop snapshots soon after a change, and junk alone wakes nothing', async (t) => {
+test('the loop snapshots soon after a change, junk alone wakes nothing, and crash leftovers go', async (t) => {
   const { folder, door } = await setup(t, { files: { 'a.txt': 'a' }, quiet: 200, longest: 5000, sweep: 3_600_000 });
   let backups = 0;
   const backup = door.restic.backup.bind(door.restic);
   door.restic.backup = (...args) => (backups++, backup(...args));
-  door.start();
+  await writeFile(join(folder, '.frontdoor-0123456789abcdef.tmp'), 'cut off');
+  await door.start();
+  assert.deepEqual(await temps(folder), [], 'a temporary file left by a crash is gone');
   const count = () => door.history.data.snapshots.length;
   await until(() => count() === 1, 'the first snapshot');
   await writeFile(join(folder, 'new.txt'), 'hello');
