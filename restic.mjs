@@ -3,7 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { debuglog } from 'node:util';
 
-const trace = debuglog('frontdoor');
+const trace = debuglog('shoebox');
 // A snapshot listing of a large folder is one JSON line per file; 512 MiB is far past any group folder.
 const OUTPUT_LIMIT = 512 * 1024 * 1024;
 const INSTALL =
@@ -89,7 +89,7 @@ export class Restic {
       execFile(this.bin, ['backup', '--help'], { env: environment() }, (_e, out) => resolve(out)),
     );
     if (!help.includes('--skip-if-unchanged'))
-      throw new Error(`This restic is too old (${version}). Front Door needs restic 0.17 or later.`);
+      throw new Error(`This restic is too old (${version}). Shoebox needs restic 0.17 or later.`);
     trace('using %s', version);
     return version;
   }
@@ -100,7 +100,7 @@ export class Restic {
 
   // Exit 3 means a file could not be read: restic still saved a snapshot, and the caller checks what it holds.
   async backup(folder, excludes) {
-    const flags = ['--json', '--host', 'frontdoor', '--tag', 'frontdoor', '--skip-if-unchanged', '--retry-lock', '1m'];
+    const flags = ['--json', '--host', 'shoebox', '--tag', 'shoebox', '--skip-if-unchanged', '--retry-lock', '1m'];
     let out;
     try {
       out = await this.run('backup', [...flags, ...excludes.map((p) => `--exclude=${p}`)], ['.'], {
@@ -121,7 +121,7 @@ export class Restic {
   }
 
   async snapshots() {
-    return JSON.parse(await this.run('snapshots', ['--json', '--no-lock', '--tag', 'frontdoor']));
+    return JSON.parse(await this.run('snapshots', ['--json', '--no-lock', '--tag', 'shoebox']));
   }
 
   async diff(from, to) {

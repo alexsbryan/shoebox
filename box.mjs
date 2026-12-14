@@ -33,7 +33,7 @@ import {
 import { History } from './history.mjs';
 import { Restic } from './restic.mjs';
 
-const trace = debuglog('frontdoor');
+const trace = debuglog('shoebox');
 export const QUIET = 10_000;
 // A folder that never goes quiet, such as a long copy, is still snapshotted this often.
 export const LONGEST_WAIT = 120_000;
@@ -90,17 +90,17 @@ const alive = (pid) => {
   }
 };
 
-// One running Front Door per keep folder: two would both write the index. A pid left by a stopped one is no claim.
+// One running Shoebox per keep folder: two would both write the index. A pid left by a stopped one is no claim.
 export async function holdKeep(keep) {
   const file = join(keep, RUNNING);
   const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim());
   if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && alive(pid))
-    throw new Error(`Front Door is running for ${keep} already (process ${pid}). Stop it first, or use it.`);
+    throw new Error(`Shoebox is running for ${keep} already (process ${pid}). Stop it first, or use it.`);
   await writeFile(file, String(process.pid), { mode: 0o600 });
   return () => rm(file, { force: true });
 }
 
-// True while a `frontdoor forget` in another process runs: its pid is in the pause file and it is alive.
+// True while a `shoebox forget` in another process runs: its pid is in the pause file and it is alive.
 export async function pausedBy(keep) {
   const pid = Number((await readFile(join(keep, PAUSE), 'utf8').catch(() => '')).trim());
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
@@ -151,7 +151,7 @@ export async function openKeep({ folder, keep, bin }) {
       trace('refused keep %s: it is inside the folder', path);
       throw new Error(
         `Keep the history outside the group's folder: everything in ${folder} reaches everyone in the group. ` +
-          `Choose another --keep, such as ~/frontdoor-${basename(folderReal)}.`,
+          `Choose another --keep, such as ~/shoebox-${basename(folderReal)}.`,
       );
     }
   };
@@ -173,7 +173,7 @@ export async function openKeep({ folder, keep, bin }) {
 }
 
 // One group folder's keeper: the snapshot loop, the readers the page uses, and the writes.
-export class Door {
+export class Box {
   #tail = Promise.resolve();
   #queued = false;
   #closed = false;
@@ -249,10 +249,10 @@ export class Door {
         this.#timers.add(timer);
       });
       this.watcher.on('error', (error) => {
-        console.error(`Front Door stopped watching the folder (${error.message}). It still checks it every 10 minutes.`);
+        console.error(`Shoebox stopped watching the folder (${error.message}). It still checks it every 10 minutes.`);
       });
     } catch (error) {
-      console.error(`Front Door can't watch the folder (${error.message}). It checks it every 10 minutes instead.`);
+      console.error(`Shoebox can't watch the folder (${error.message}). It checks it every 10 minutes instead.`);
     }
     this.sweeper = setInterval(() => this.kick('the regular check'), this.sweep);
     this.kick('starting');
@@ -275,11 +275,11 @@ export class Door {
       }
       await this.history.fresh();
       if (!(await lstatOrNull(this.folder))?.isDirectory()) {
-        console.error(`The folder ${this.folder} isn't there. Front Door waits for it and saves nothing meanwhile.`);
+        console.error(`The folder ${this.folder} isn't there. Shoebox waits for it and saves nothing meanwhile.`);
         return;
       }
       await this.#snapshot(why);
-    }).catch((error) => console.error(`Front Door couldn't take a snapshot: ${error.message}`));
+    }).catch((error) => console.error(`Shoebox couldn't take a snapshot: ${error.message}`));
   }
 
   async close() {
@@ -335,7 +335,7 @@ export class Door {
     const rel = relPath(path);
     const real = await resolveIn(this.folder, rel);
     const handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW).catch((error) => {
-      if (error.code === 'ELOOP') throw new Refused(403, 'That leads outside the group’s folder, so Front Door won’t open it.');
+      if (error.code === 'ELOOP') throw new Refused(403, 'That leads outside the group’s folder, so Shoebox won’t open it.');
       throw error;
     });
     const seen = await handle.stat();
@@ -402,14 +402,14 @@ export class Door {
     let before = await lstatOrNull(target);
     if (!before) return null;
     if (!before.isFile())
-      throw new Refused(409, `${basename(rel)} is a folder or a link here now, so Front Door left it alone.`);
+      throw new Refused(409, `${basename(rel)} is a folder or a link here now, so Shoebox left it alone.`);
     for (let tries = 0; tries < 3; tries++) {
       const held = await this.#snapshot(`before replacing ${rel}`);
       const after = await lstatOrNull(target);
       if (!after) return null;
       if (same(before, after)) {
         if (!held || !this.history.live(rel))
-          throw new Refused(409, `Front Door couldn’t save the current ${basename(rel)} first, so it left it as it is.`);
+          throw new Refused(409, `Shoebox couldn’t save the current ${basename(rel)} first, so it left it as it is.`);
         const version = this.history.versions(rel)[0].version;
         trace('the current %s is version %s, in snapshot %s', rel, version.slice(0, 8), held.slice(0, 8));
         return version;
@@ -499,12 +499,12 @@ export class Door {
 // Forget, from the host's terminal only: every snapshot is rewritten without the path, then pruned.
 export async function forget({ keep, path, bin, say, confirm }) {
   const keepReal = await realpath(keep).catch(() => {
-    throw new Error(`${keep} isn't there. Name the --keep folder Front Door runs with.`);
+    throw new Error(`${keep} isn't there. Name the --keep folder Shoebox runs with.`);
   });
   const folder = await readClaim(keepReal);
-  if (!folder) throw new Error(`${keep} isn't a Front Door keep folder.`);
+  if (!folder) throw new Error(`${keep} isn't a Shoebox keep folder.`);
   const rel = relPath(path.replace(/^\/+/, ''));
-  if (/\p{Cc}/u.test(rel)) throw new Error('Front Door can’t forget a name with control characters in it.');
+  if (/\p{Cc}/u.test(rel)) throw new Error('Shoebox can’t forget a name with control characters in it.');
   const history = new History(keepReal);
   await history.load();
   const paths = history.under(rel);
@@ -526,7 +526,7 @@ export async function forget({ keep, path, bin, say, confirm }) {
     opened.history.drop(rel);
     await opened.history.save();
     const still = Boolean(await lstatOrNull(join(folder, rel)));
-    if (still) await new Door(opened).snapshot('keeping the current file after a forget');
+    if (still) await new Box(opened).snapshot('keeping the current file after a forget');
     const after = await sizeOf(opened.restic.repo);
     trace('forgot %s: %d versions, %d -> %d bytes', rel, versions, before, after);
     return { path: rel, versions, before, after, still };
@@ -537,7 +537,7 @@ export async function forget({ keep, path, bin, say, confirm }) {
 
 // A throwaway folder with a few files and versions, so the page can be tried with no group.
 export async function makePreview(bin) {
-  const base = await mkdtemp(join(tmpdir(), 'frontdoor-preview-'));
+  const base = await mkdtemp(join(tmpdir(), 'shoebox-preview-'));
   const folder = join(base, 'Preview');
   await mkdir(join(folder, 'Recipes'), { recursive: true });
   const put = (name, text) => writeFile(join(folder, name), text);
@@ -545,13 +545,13 @@ export async function makePreview(bin) {
   await put('Recipes/Soup.md', '# Soup\n\nOnions, stock, time.\n');
   await put('Old plans.txt', 'Picnic on Saturday.\n');
   const opened = await openKeep({ folder, keep: join(base, 'keep'), bin });
-  const door = new Door(opened);
-  await door.snapshot('preview, first');
+  const box = new Box(opened);
+  await box.snapshot('preview, first');
   await put('Shopping list.txt', 'Eggs\nRice\nLemons\n');
   await put('Recipes/Soup.md', '# Soup\n\nOnions, stock, time. Salt at the end.\n');
-  await door.snapshot('preview, second');
+  await box.snapshot('preview, second');
   await rm(join(folder, 'Old plans.txt'));
   await put('Shopping list.txt', 'Rice\nLemons\nBread\n');
-  await door.snapshot('preview, third');
-  return { base, door };
+  await box.snapshot('preview, third');
+  return { base, box };
 }

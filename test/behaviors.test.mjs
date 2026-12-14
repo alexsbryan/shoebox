@@ -6,7 +6,7 @@ import { request } from 'node:http';
 import { lstat, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Door, forget, holdKeep } from '../door.mjs';
+import { Box, forget, holdKeep } from '../box.mjs';
 import { History } from '../history.mjs';
 import { serve, setup, temps, who } from './helpers.mjs';
 
@@ -24,14 +24,14 @@ async function repoSize(dir) {
 }
 
 test('a file changed several times shows that many versions, newest first; a touch is not a version', async (t) => {
-  const { folder, door } = await setup(t);
+  const { folder, box } = await setup(t);
   for (const text of ['one', 'two', 'three', 'four']) {
     await writeFile(join(folder, 'doc.txt'), text);
-    await door.snapshot();
+    await box.snapshot();
   }
   await utimes(join(folder, 'doc.txt'), new Date(), new Date(Date.now() + 5000));
-  await door.snapshot();
-  const { json, get } = await serve(t, door);
+  await box.snapshot();
+  const { json, get } = await serve(t, box);
   const { body } = await json('api/versions', { path: 'doc.txt' });
   assert.equal(body.exists, true);
   assert.equal(body.versions.length, 4);
@@ -43,27 +43,27 @@ test('a file changed several times shows that many versions, newest first; a tou
 });
 
 test('a file changed, deleted, re-created and changed: each version opens with its own bytes', async (t) => {
-  const { folder, door } = await setup(t, { files: { 'keep.txt': 'k' } });
+  const { folder, box } = await setup(t, { files: { 'keep.txt': 'k' } });
   const steps = ['made', 'changed', null, 're-created', 'changed again'];
   for (const text of steps) {
     if (text === null) await rm(join(folder, 'plan.txt'));
     else await writeFile(join(folder, 'plan.txt'), text);
-    await door.snapshot();
+    await box.snapshot();
   }
-  const { json, get } = await serve(t, door);
+  const { json, get } = await serve(t, box);
   const { body } = await json('api/versions', { path: 'plan.txt' });
   const texts = [];
   for (const v of body.versions) texts.push(await (await get('api/version', { path: 'plan.txt', version: v.version })).text());
   assert.deepEqual(texts, ['changed again', 're-created', 'changed', 'made']);
-  assert.deepEqual(door.history.data.files['plan.txt'].map((e) => e.kind), ['+', 'M', '-', '+', 'M']);
+  assert.deepEqual(box.history.data.files['plan.txt'].map((e) => e.kind), ['+', 'M', '-', '+', 'M']);
 });
 
 test('a deleted file is listed under Deleted files and can be restored, folders and all', async (t) => {
-  const { folder, door } = await setup(t, { files: { 'trip/plan.txt': 'Saturday', 'keep.txt': 'k' } });
-  await door.snapshot();
+  const { folder, box } = await setup(t, { files: { 'trip/plan.txt': 'Saturday', 'keep.txt': 'k' } });
+  await box.snapshot();
   await rm(join(folder, 'trip'), { recursive: true });
-  await door.snapshot();
-  const { json, restore } = await serve(t, door);
+  await box.snapshot();
+  const { json, restore } = await serve(t, box);
   const { body } = await json('api/deleted');
   assert.deepEqual(body.files.map((f) => f.path), ['trip/plan.txt']);
   const [gone] = body.files;
@@ -78,14 +78,14 @@ test('a deleted file is listed under Deleted files and can be restored, folders 
 
 test('an emptied folder: every file is under Deleted files, before any snapshot, and each comes back', async (t) => {
   const files = { 'a.txt': 'a', 'b/c.txt': 'c', 'b/d.txt': 'd' };
-  const { folder, door } = await setup(t, { files });
-  await door.snapshot();
-  const { json, restore } = await serve(t, door);
+  const { folder, box } = await setup(t, { files });
+  await box.snapshot();
+  const { json, restore } = await serve(t, box);
   await rm(join(folder, 'b'), { recursive: true });
   let gone = (await json('api/deleted')).body.files;
   assert.deepEqual(gone.map((f) => [f.path, f.at]), [['b/c.txt', null], ['b/d.txt', null]], 'seen before a snapshot');
   await rm(join(folder, 'a.txt'));
-  assert.equal(await door.snapshot(), door.history.latest(), 'restic saves no empty snapshot; the last one stands');
+  assert.equal(await box.snapshot(), box.history.latest(), 'restic saves no empty snapshot; the last one stands');
   gone = (await json('api/deleted')).body.files;
   assert.equal(gone.length, 3);
   assert.equal((await json('api/list', { dir: '' })).body.deleted, 3);
@@ -95,12 +95,12 @@ test('an emptied folder: every file is under Deleted files, before any snapshot,
 });
 
 test('a put-back is itself undoable, and an undo can be undone', async (t) => {
-  const { folder, door } = await setup(t, { files: { 'doc.txt': 'first' } });
-  await door.snapshot();
+  const { folder, box } = await setup(t, { files: { 'doc.txt': 'first' } });
+  await box.snapshot();
   await writeFile(join(folder, 'doc.txt'), 'second');
-  await door.snapshot();
-  const first = door.history.versions('doc.txt').at(-1).version;
-  const { restore } = await serve(t, door);
+  await box.snapshot();
+  const first = box.history.versions('doc.txt').at(-1).version;
+  const { restore } = await serve(t, box);
   const put = await (await restore('doc.txt', first)).json();
   assert.equal(await readFile(join(folder, 'doc.txt'), 'utf8'), 'first');
   const undo = await (await restore('doc.txt', put.replaced)).json();
@@ -108,7 +108,7 @@ test('a put-back is itself undoable, and an undo can be undone', async (t) => {
   await restore('doc.txt', undo.replaced);
   assert.equal(await readFile(join(folder, 'doc.txt'), 'utf8'), 'first');
   assert.deepEqual(
-    door.history.versions('doc.txt').map((v) => v.size),
+    box.history.versions('doc.txt').map((v) => v.size),
     [5, 6, 5, 6, 5],
     'every put-back is a version of its own',
   );
@@ -116,12 +116,12 @@ test('a put-back is itself undoable, and an undo can be undone', async (t) => {
 
 test('a 50 MB file put back arrives whole under its real name', async (t) => {
   const big = randomBytes(50 * 1024 * 1024);
-  const { folder, door } = await setup(t, { files: { 'film (cut 2).mov': big } });
-  await door.snapshot();
+  const { folder, box } = await setup(t, { files: { 'film (cut 2).mov': big } });
+  await box.snapshot();
   await writeFile(join(folder, 'film (cut 2).mov'), 'replaced by mistake');
-  await door.snapshot();
-  const version = door.history.versions('film (cut 2).mov').at(-1).version;
-  const { get, restore } = await serve(t, door);
+  await box.snapshot();
+  const version = box.history.versions('film (cut 2).mov').at(-1).version;
+  const { get, restore } = await serve(t, box);
   const download = await get('api/version', { path: 'film (cut 2).mov', version });
   assert.equal(download.headers.get('content-length'), String(big.length));
   assert.match(download.headers.get('content-disposition'), /filename\*=UTF-8''film%20%28cut%202%29\.mov$/);
@@ -132,16 +132,16 @@ test('a 50 MB file put back arrives whole under its real name', async (t) => {
 });
 
 test('forget removes a path’s bytes from every snapshot, and the page no longer lists it', async (t) => {
-  const { folder, keep, door } = await setup(t, { files: { 'diary.txt': randomBytes(5 << 20), 'other.txt': 'o1' } });
-  await door.snapshot();
+  const { folder, keep, box } = await setup(t, { files: { 'diary.txt': randomBytes(5 << 20), 'other.txt': 'o1' } });
+  await box.snapshot();
   await writeFile(join(folder, 'diary.txt'), randomBytes(5 << 20));
   await writeFile(join(folder, 'other.txt'), 'o2');
-  await door.snapshot();
+  await box.snapshot();
   await rm(join(folder, 'diary.txt'));
-  await door.snapshot();
-  const { json } = await serve(t, door);
+  await box.snapshot();
+  const { json } = await serve(t, box);
   assert.equal((await json('api/deleted')).body.files[0].path, 'diary.txt');
-  const before = await repoSize(door.restic.repo);
+  const before = await repoSize(box.restic.repo);
   const said = [];
   let asked;
   const done = await forget({
@@ -155,11 +155,11 @@ test('forget removes a path’s bytes from every snapshot, and the page no longe
   });
   assert.deepEqual(asked, { path: 'diary.txt', versions: 2, files: 1 });
   assert.equal(done.still, false);
-  const after = await repoSize(door.restic.repo);
+  const after = await repoSize(box.restic.repo);
   assert.ok(before - after > 9 << 20, `the repository went from ${before} to ${after} bytes`);
   assert.equal(done.after, after);
-  for (const snapshot of await door.restic.snapshots()) {
-    const paths = (await door.restic.ls(snapshot.id)).map((n) => n.path);
+  for (const snapshot of await box.restic.snapshots()) {
+    const paths = (await box.restic.ls(snapshot.id)).map((n) => n.path);
     assert.ok(!paths.includes('/diary.txt'), snapshot.id);
     assert.ok(paths.includes('/other.txt'));
   }
@@ -170,28 +170,28 @@ test('forget removes a path’s bytes from every snapshot, and the page no longe
 });
 
 test('forget asks first, and a no leaves everything as it was', async (t) => {
-  const { keep, door } = await setup(t, { files: { 'a.txt': 'a' } });
-  await door.snapshot();
+  const { keep, box } = await setup(t, { files: { 'a.txt': 'a' } });
+  await box.snapshot();
   const done = await forget({ keep, path: 'a.txt', say: () => {}, confirm: async () => false });
   assert.equal(done, null);
-  await door.ready();
-  assert.equal(door.history.versions('a.txt').length, 1);
+  await box.ready();
+  assert.equal(box.history.versions('a.txt').length, 1);
   await assert.rejects(forget({ keep, path: 'nothing.txt', say: () => {}, confirm: async () => true }), /Nothing called/);
 });
 
 test('while a forget runs, the page’s history waits and the loop takes no snapshot', async (t) => {
-  const { folder, keep, door } = await setup(t, { files: { 'a.txt': 'a' } });
-  await door.snapshot();
-  const { json } = await serve(t, door);
+  const { folder, keep, box } = await setup(t, { files: { 'a.txt': 'a' } });
+  await box.snapshot();
+  const { json } = await serve(t, box);
   const forgetting = spawn('sleep', ['60']);
   t.after(() => forgetting.kill());
   await writeFile(join(keep, 'forgetting'), String(forgetting.pid));
   assert.equal((await json('api/versions', { path: 'a.txt' })).status, 503);
   assert.equal((await json('api/list', { dir: '' })).status, 200, 'the folder as it is now still shows');
   await writeFile(join(folder, 'a.txt'), 'changed');
-  door.kick('test');
-  await door.serial(() => {});
-  assert.equal(door.history.data.snapshots.length, 1);
+  box.kick('test');
+  await box.serial(() => {});
+  assert.equal(box.history.data.snapshots.length, 1);
   // A pause file left by a forget that died is not a pause.
   await writeFile(join(keep, 'forgetting'), '999999');
   assert.equal((await json('api/versions', { path: 'a.txt' })).status, 200);
@@ -199,48 +199,48 @@ test('while a forget runs, the page’s history waits and the loop takes no snap
 });
 
 test('the index is rebuilt from the repository when it is lost', async (t) => {
-  const { folder, keep, door } = await setup(t, { files: { 'a.txt': 'a1', 'b/c.txt': 'c1' } });
-  await door.snapshot();
+  const { folder, keep, box } = await setup(t, { files: { 'a.txt': 'a1', 'b/c.txt': 'c1' } });
+  await box.snapshot();
   await writeFile(join(folder, 'a.txt'), 'a2');
   await rm(join(folder, 'b/c.txt'));
-  await door.snapshot();
+  await box.snapshot();
   await writeFile(join(folder, 'b/c.txt'), 'c3');
-  await door.snapshot();
-  const built = structuredClone(door.history.data);
+  await box.snapshot();
+  const built = structuredClone(box.history.data);
   await rm(join(keep, 'index.json'));
   const again = new History(keep);
   await again.load();
-  assert.equal(await again.sync(door.restic), 3);
+  assert.equal(await again.sync(box.restic), 3);
   assert.deepEqual(again.data, built);
 });
 
 test('the loop snapshots soon after a change, junk alone wakes nothing, and crash leftovers go', async (t) => {
-  const { folder, door } = await setup(t, { files: { 'a.txt': 'a' }, quiet: 200, longest: 5000, sweep: 3_600_000 });
+  const { folder, box } = await setup(t, { files: { 'a.txt': 'a' }, quiet: 200, longest: 5000, sweep: 3_600_000 });
   let backups = 0;
-  const backup = door.restic.backup.bind(door.restic);
-  door.restic.backup = (...args) => (backups++, backup(...args));
-  await writeFile(join(folder, '.frontdoor-0123456789abcdef.tmp'), 'cut off');
-  await door.start();
+  const backup = box.restic.backup.bind(box.restic);
+  box.restic.backup = (...args) => (backups++, backup(...args));
+  await writeFile(join(folder, '.shoebox-0123456789abcdef.tmp'), 'cut off');
+  await box.start();
   assert.deepEqual(await temps(folder), [], 'a temporary file left by a crash is gone');
-  const count = () => door.history.data.snapshots.length;
+  const count = () => box.history.data.snapshots.length;
   await until(() => count() === 1, 'the first snapshot');
   await writeFile(join(folder, 'new.txt'), 'hello');
   await until(() => count() === 2, 'a snapshot after the change');
-  await door.serial(() => {});
+  await box.serial(() => {});
   const ran = backups;
   await writeFile(join(folder, '.DS_Store'), 'junk');
   await writeFile(join(folder, '~$new.docx'), 'lock');
   await wait(1500);
-  await door.serial(() => {});
+  await box.serial(() => {});
   assert.equal(backups, ran, 'junk alone ran no backup');
   assert.equal(count(), 2);
-  assert.deepEqual(Object.keys(door.history.data.files).sort(), ['a.txt', 'new.txt']);
+  assert.deepEqual(Object.keys(box.history.data.files).sort(), ['a.txt', 'new.txt']);
 });
 
 test('adding a file: a same name asks first, replacing keeps the old one, and big uploads are refused', async (t) => {
-  const { folder, door } = await setup(t, { files: { 'notes/today.txt': 'mine' }, uploadLimit: 1000 });
-  await door.snapshot();
-  const { add, get } = await serve(t, door);
+  const { folder, box } = await setup(t, { files: { 'notes/today.txt': 'mine' }, uploadLimit: 1000 });
+  await box.snapshot();
+  const { add, get } = await serve(t, box);
   const exists = await add('notes', 'today.txt', 'theirs');
   assert.equal(exists.status, 409);
   assert.equal((await exists.json()).kind, 'exists');
@@ -258,12 +258,12 @@ test('adding a file: a same name asks first, replacing keeps the old one, and bi
   assert.deepEqual((await readdir(join(folder, 'notes'))).sort(), ['today.txt']);
 });
 
-test('only requests through svrngs reach a lent door; a preview answers only its own address', async (t) => {
-  const { door } = await setup(t, { files: { 'a.txt': 'a' } });
-  const lent = await serve(t, door);
+test('only requests through svrngs reach a lent box; a preview answers only its own address', async (t) => {
+  const { box } = await setup(t, { files: { 'a.txt': 'a' } });
+  const lent = await serve(t, box);
   assert.equal((await lent.get('api/list', { dir: '' }, {})).status, 403);
   assert.equal((await lent.get('api/list', { dir: '' })).status, 200);
-  const preview = await serve(t, door, { preview: true });
+  const preview = await serve(t, box, { preview: true });
   assert.equal((await preview.get('', {})).status, 200);
   assert.equal((await preview.get('api/list', { dir: '' }, who('Ren'))).status, 403);
   const elsewhere = request(`${preview.at}/api/list?dir=`, { headers: { host: 'elsewhere.invalid' } });
@@ -275,13 +275,13 @@ test('only requests through svrngs reach a lent door; a preview answers only its
 });
 
 test('a second start keeps the same history; a keep folder serves one group folder', async (t) => {
-  const { base, folder, keep, door } = await setup(t, { files: { 'a.txt': 'a' } });
-  await door.snapshot();
-  await door.close();
-  const { openKeep } = await import('../door.mjs');
+  const { base, folder, keep, box } = await setup(t, { files: { 'a.txt': 'a' } });
+  await box.snapshot();
+  await box.close();
+  const { openKeep } = await import('../box.mjs');
   const opened = await openKeep({ folder, keep });
   assert.equal(opened.created, false);
-  const again = new Door(opened);
+  const again = new Box(opened);
   t.after(() => again.close());
   assert.equal(again.history.versions('a.txt').length, 1);
   assert.equal((await stat(join(keep, 'password'))).mode & 0o777, 0o600);

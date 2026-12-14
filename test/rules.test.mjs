@@ -5,29 +5,29 @@ import { request } from 'node:http';
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { forget, openKeep } from '../door.mjs';
+import { forget, openKeep } from '../box.mjs';
 import { Restic } from '../restic.mjs';
 import { serve, setup, temps, who } from './helpers.mjs';
 
 const root = new URL('..', import.meta.url);
 const source = (name) => readFile(new URL(name, root), 'utf8');
-const versionOf = (door, path, i = -1) => door.history.versions(path).at(i).version;
+const versionOf = (box, path, i = -1) => box.history.versions(path).at(i).version;
 
 test('rule 1: reads and writes stay in the folder; .., absolute paths, NUL and links out are refused', async (t) => {
-  const { base, folder, door, put } = await setup(t, { files: { 'a.txt': 'inside', 'd/x.txt': 'x one' } });
+  const { base, folder, box, put } = await setup(t, { files: { 'a.txt': 'inside', 'd/x.txt': 'x one' } });
   await writeFile(join(base, 'secret.txt'), 'outside secret');
   await mkdir(join(base, 'elsewhere'));
   await symlink(join(base, 'secret.txt'), join(folder, 'out-file'));
   await symlink(join(base, 'elsewhere'), join(folder, 'out-dir'));
   await symlink('a.txt', join(folder, 'in-link'));
-  await door.snapshot();
-  const { get, restore, add } = await serve(t, door);
+  await box.snapshot();
+  const { get, restore, add } = await serve(t, box);
   for (const bad of ['../secret.txt', '/etc/hosts', 'a.txt\0', 'd/../../secret.txt', '..', 'd/./x.txt', 'd//x.txt']) {
     for (const route of ['api/file', 'api/versions', 'api/version']) {
-      const res = await get(route, { path: bad, version: versionOf(door, 'a.txt') });
+      const res = await get(route, { path: bad, version: versionOf(box, 'a.txt') });
       assert.equal(res.status, 400, `${route} ${JSON.stringify(bad)}`);
     }
-    assert.equal((await restore(bad, versionOf(door, 'a.txt'))).status, 400);
+    assert.equal((await restore(bad, versionOf(box, 'a.txt'))).status, 400);
   }
   assert.equal((await get('api/list', { dir: '..' })).status, 400);
   const outFile = await get('api/file', { path: 'out-file' });
@@ -43,20 +43,20 @@ test('rule 1: reads and writes stay in the folder; .., absolute paths, NUL and l
   // Writes through a link that leads out land nowhere.
   assert.equal((await add('out-dir', 'dropped.txt', 'x')).status, 403);
   await put('d/x.txt', 'x two');
-  await door.snapshot();
+  await box.snapshot();
   await rm(join(folder, 'd'), { recursive: true });
   await symlink(join(base, 'elsewhere'), join(folder, 'd'));
-  assert.equal((await restore('d/x.txt', versionOf(door, 'd/x.txt', 0))).status, 403);
+  assert.equal((await restore('d/x.txt', versionOf(box, 'd/x.txt', 0))).status, 403);
   assert.deepEqual(await readdir(join(base, 'elsewhere')), []);
 });
 
 test('rule 2: group files leave only as downloads, and the page allows only its own scripts', async (t) => {
-  const html = '<!doctype html><script>document.title = "ran on the door"</script>';
-  const { door } = await setup(t, { files: { 'page.html': html } });
-  await door.snapshot();
-  const { get } = await serve(t, door);
+  const html = '<!doctype html><script>document.title = "ran on the box"</script>';
+  const { box } = await setup(t, { files: { 'page.html': html } });
+  await box.snapshot();
+  const { get } = await serve(t, box);
   const now = await get('api/file', { path: 'page.html' });
-  const then = await get('api/version', { path: 'page.html', version: versionOf(door, 'page.html') });
+  const then = await get('api/version', { path: 'page.html', version: versionOf(box, 'page.html') });
   for (const res of [now, then]) {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'application/octet-stream');
@@ -76,13 +76,13 @@ test('rule 2: group files leave only as downloads, and the page allows only its 
   assert.doesNotMatch(await source('index.js'), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
 });
 
-test('rule 3: every write needs the header only the door’s page sends', async (t) => {
-  const { folder, keep, door } = await setup(t, { files: { 'doc.txt': 'one' } });
-  await door.snapshot();
-  const v1 = versionOf(door, 'doc.txt');
+test('rule 3: every write needs the header only Shoebox’s page sends', async (t) => {
+  const { folder, keep, box } = await setup(t, { files: { 'doc.txt': 'one' } });
+  await box.snapshot();
+  const v1 = versionOf(box, 'doc.txt');
   await writeFile(join(folder, 'doc.txt'), 'two');
-  await door.snapshot();
-  const { at, restore, add } = await serve(t, door);
+  await box.snapshot();
+  const { at, restore, add } = await serve(t, box);
   assert.equal((await restore('doc.txt', v1, who('Ren'))).status, 403);
   assert.equal((await add('', 'new.txt', 'hello', { extra: who('Ren') })).status, 403);
   // What a form on another site can send: a simple content type and no custom header.
@@ -100,13 +100,13 @@ test('rule 3: every write needs the header only the door’s page sends', async 
 });
 
 test('rule 4: a write lands under a temporary name and is renamed into place', async (t) => {
-  const { folder, door } = await setup(t, { files: { 'doc.txt': 'first' } });
-  await door.snapshot();
-  const v1 = versionOf(door, 'doc.txt');
+  const { folder, box } = await setup(t, { files: { 'doc.txt': 'first' } });
+  await box.snapshot();
+  const v1 = versionOf(box, 'doc.txt');
   await writeFile(join(folder, 'doc.txt'), 'second, longer');
-  await door.snapshot();
+  await box.snapshot();
   const before = await stat(join(folder, 'doc.txt'));
-  const { at, restore } = await serve(t, door);
+  const { at, restore } = await serve(t, box);
   assert.equal((await restore('doc.txt', v1)).status, 200);
   const after = await stat(join(folder, 'doc.txt'));
   assert.notEqual(after.ino, before.ino, 'a new file was renamed over the old one');
@@ -116,7 +116,7 @@ test('rule 4: a write lands under a temporary name and is renamed into place', a
   // An upload cut off halfway leaves neither the file nor its temporary name.
   const req = request(`${at}/api/add?dir=&name=half.bin`, {
     method: 'POST',
-    headers: { ...who('Ren'), 'x-frontdoor-write': '1', 'content-length': 1_000_000 },
+    headers: { ...who('Ren'), 'x-shoebox-write': '1', 'content-length': 1_000_000 },
   });
   req.on('error', () => {});
   req.write(Buffer.alloc(64 * 1024, 1));
@@ -130,11 +130,11 @@ test('rule 4: a write lands under a temporary name and is renamed into place', a
 });
 
 test('rule 5: the file a write replaces is snapshotted first, so a put-back can be undone', async (t) => {
-  const { folder, door } = await setup(t, { files: { 'doc.txt': 'one' } });
-  await door.snapshot();
-  const v1 = versionOf(door, 'doc.txt');
+  const { folder, box } = await setup(t, { files: { 'doc.txt': 'one' } });
+  await box.snapshot();
+  const v1 = versionOf(box, 'doc.txt');
   await writeFile(join(folder, 'doc.txt'), 'three, never snapshotted');
-  const { get, restore } = await serve(t, door);
+  const { get, restore } = await serve(t, box);
   const res = await restore('doc.txt', v1);
   assert.equal(res.status, 200);
   const { replaced } = await res.json();
@@ -146,14 +146,14 @@ test('rule 5: the file a write replaces is snapshotted first, so a put-back can 
 });
 
 test('rule 6: each write is logged with who asked, when, the path and the snapshot it came from', async (t) => {
-  const { folder, keep, door } = await setup(t, { files: { 'doc.txt': 'one' } });
-  await door.snapshot();
-  const v1 = versionOf(door, 'doc.txt');
+  const { folder, keep, box } = await setup(t, { files: { 'doc.txt': 'one' } });
+  await box.snapshot();
+  const v1 = versionOf(box, 'doc.txt');
   await writeFile(join(folder, 'doc.txt'), 'two');
-  const { restore, add } = await serve(t, door);
+  const { restore, add } = await serve(t, box);
   const started = Date.now();
   assert.equal((await restore('doc.txt', v1)).status, 200);
-  assert.equal((await add('', 'new.txt', 'hello', { extra: { ...who('Ren'), 'x-frontdoor-write': '1' } })).status, 201);
+  assert.equal((await add('', 'new.txt', 'hello', { extra: { ...who('Ren'), 'x-shoebox-write': '1' } })).status, 201);
   const lines = (await readFile(join(keep, 'writes.log'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines.length, 2);
   const [put, added] = lines;
@@ -173,35 +173,35 @@ test('rule 6: each write is logged with who asked, when, the path and the snapsh
 test('rule 7: restic runs without a shell, with -- before paths, and odd names stay names', async (t) => {
   const args = new Restic('/keep').args('dump', ['--no-lock'], ['abc123', '/--help']);
   assert.deepEqual(args.slice(-3), ['--', 'abc123', '/--help']);
-  for (const file of ['restic.mjs', 'door.mjs', 'server.mjs', 'history.mjs', 'folder.mjs', 'frontdoor.mjs']) {
+  for (const file of ['restic.mjs', 'box.mjs', 'server.mjs', 'history.mjs', 'folder.mjs', 'shoebox.mjs']) {
     const text = await source(file);
     assert.doesNotMatch(text, /\bexecSync\b|\bexec\(|shell:\s*true|spawnSync/, file);
     for (const [, names] of text.matchAll(/import \{([^}]*)\} from 'node:child_process'/g))
       assert.deepEqual(names.split(',').map((n) => n.trim()).sort(), ['execFile', 'spawn'], file);
   }
   const names = ['$(touch PWNED)', '--help', '-rf', 'a;b', `it's "quoted"`, 'star*.txt', 'starX.txt', 'q?[x].txt', 'qax.txt'];
-  const { base, folder, keep, door } = await setup(t, { files: Object.fromEntries(names.map((n) => [n, `old ${n}`])) });
-  await door.snapshot();
+  const { base, folder, keep, box } = await setup(t, { files: Object.fromEntries(names.map((n) => [n, `old ${n}`])) });
+  await box.snapshot();
   for (const name of names) await writeFile(join(folder, name), `new ${name}`);
-  await door.snapshot();
-  const { get, restore } = await serve(t, door);
+  await box.snapshot();
+  const { get, restore } = await serve(t, box);
   for (const name of names) {
-    const versions = door.history.versions(name);
+    const versions = box.history.versions(name);
     assert.equal(versions.length, 2, name);
     const old = await get('api/version', { path: name, version: versions[1].version });
     assert.equal(await old.text(), `old ${name}`);
   }
-  assert.equal((await restore('$(touch PWNED)', versionOf(door, '$(touch PWNED)'))).status, 200);
+  assert.equal((await restore('$(touch PWNED)', versionOf(box, '$(touch PWNED)'))).status, 200);
   assert.equal(await readFile(join(folder, '$(touch PWNED)'), 'utf8'), 'old $(touch PWNED)');
   for (const where of [base, folder, process.cwd()]) await assert.rejects(lstat(join(where, 'PWNED')));
   // Glob characters in a forgotten path match only that path.
   for (const path of ['star*.txt', 'q?[x].txt'])
     await forget({ keep, path, say: () => {}, confirm: async () => true });
-  await door.ready();
-  assert.equal(door.history.versions('starX.txt').length, 2);
-  assert.equal(door.history.versions('qax.txt').length, 2);
-  assert.equal(door.history.versions('star*.txt').length, 1, 'only the file as it is now is kept again');
-  assert.equal(door.history.versions('q?[x].txt').length, 1);
+  await box.ready();
+  assert.equal(box.history.versions('starX.txt').length, 2);
+  assert.equal(box.history.versions('qax.txt').length, 2);
+  assert.equal(box.history.versions('star*.txt').length, 1, 'only the file as it is now is kept again');
+  assert.equal(box.history.versions('q?[x].txt').length, 1);
 });
 
 test('rule 8: a keep folder inside the group’s folder is refused', async (t) => {
@@ -216,12 +216,12 @@ test('rule 8: a keep folder inside the group’s folder is refused', async (t) =
 });
 
 test('rule 9: the lent page never exposes forget, the password, the repository or paths outside the folder', async (t) => {
-  const { base, folder, keep, door } = await setup(t, { files: { 'doc.txt': 'one', 'sub/b.txt': 'b' } });
-  await door.snapshot();
+  const { base, folder, keep, box } = await setup(t, { files: { 'doc.txt': 'one', 'sub/b.txt': 'b' } });
+  await box.snapshot();
   await rm(join(folder, 'sub/b.txt'));
-  await door.snapshot();
+  await box.snapshot();
   const password = (await readFile(join(keep, 'password'), 'utf8')).trim();
-  const { at, get, add } = await serve(t, door);
+  const { at, get, add } = await serve(t, box);
   const secrets = [base, folder, keep, password, 'restic', 'repo'];
   const bodies = [];
   const keepBody = async (res) => {
@@ -237,14 +237,14 @@ test('rule 9: the lent page never exposes forget, the password, the repository o
   for (const path of ['api/forget', 'api/password', 'password', 'repo/config', 'keep', 'api/repo', 'index.json', 'writes.log'])
     for (const method of ['GET', 'POST'])
       assert.equal(
-        await keepBody(await fetch(`${at}/${path}`, { method, headers: { ...who('Zoë'), 'x-frontdoor-write': '1' } })),
+        await keepBody(await fetch(`${at}/${path}`, { method, headers: { ...who('Zoë'), 'x-shoebox-write': '1' } })),
         404,
         `${method} ${path}`,
       );
   assert.equal(await keepBody(await get('api/file', { path: '../keep/password' })), 400);
   // A restic failure is reported in plain words, never with restic's own message and paths.
   await rename(join(keep, 'password'), join(keep, 'password.away'));
-  const failed = await get('api/version', { path: 'doc.txt', version: versionOf(door, 'doc.txt') });
+  const failed = await get('api/version', { path: 'doc.txt', version: versionOf(box, 'doc.txt') });
   assert.equal(await keepBody(failed), 500);
   await rename(join(keep, 'password.away'), join(keep, 'password'));
   for (const body of bodies) for (const secret of secrets) assert.ok(!body.includes(secret), `${secret} in ${body.slice(0, 120)}`);
@@ -253,13 +253,13 @@ test('rule 9: the lent page never exposes forget, the password, the repository o
 });
 
 test('rule 10: junk is left out of snapshots; svrngs’s conflict copies are kept', async (t) => {
-  const junk = ['.DS_Store', '~$report.docx', '.notes.txt.swp', 'notes.txt.swo', 'movie.mp4.part', 'big.zip.crdownload', '.frontdoor-0123abcd.tmp', 'sub/.DS_Store', 'sub/~$sheet.xlsx'];
+  const junk = ['.DS_Store', '~$report.docx', '.notes.txt.swp', 'notes.txt.swo', 'movie.mp4.part', 'big.zip.crdownload', '.shoebox-0123abcd.tmp', 'sub/.DS_Store', 'sub/~$sheet.xlsx'];
   const kept = ['notes (conflict Bo).txt', 'report.docx', 'sub/sheet.xlsx'];
-  const { door } = await setup(t, { files: Object.fromEntries([...junk, ...kept].map((n) => [n, n])) });
-  await door.snapshot();
-  assert.deepEqual(Object.keys(door.history.data.files).sort(), kept.sort());
-  const nodes = await door.restic.ls(door.history.data.snapshots.at(-1).id);
+  const { box } = await setup(t, { files: Object.fromEntries([...junk, ...kept].map((n) => [n, n])) });
+  await box.snapshot();
+  assert.deepEqual(Object.keys(box.history.data.files).sort(), kept.sort());
+  const nodes = await box.restic.ls(box.history.data.snapshots.at(-1).id);
   assert.deepEqual(nodes.filter((n) => n.type === 'file').map((n) => n.path.slice(1)).sort(), kept.sort());
-  const listed = await door.list('');
+  const listed = await box.list('');
   assert.deepEqual(listed.entries.map((e) => e.name), ['sub', 'notes (conflict Bo).txt', 'report.docx']);
 });

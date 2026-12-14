@@ -4,18 +4,18 @@ import { createInterface } from 'node:readline/promises';
 import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Door, forget, holdKeep, makePreview, openKeep } from './door.mjs';
-import { LOOPBACK, serveFrontDoor } from './server.mjs';
+import { Box, forget, holdKeep, makePreview, openKeep } from './box.mjs';
+import { LOOPBACK, serveShoebox } from './server.mjs';
 
 const PORT = 4410;
 const megabytes = (bytes) =>
   bytes < 1024 ** 2 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 
-const USAGE = `Front Door keeps every version of a group's folder and lends a page to browse them.
+const USAGE = `Shoebox keeps every version of a group's folder and lends a page to browse them.
 
-  node frontdoor.mjs --folder ~/svrngs/<group> --keep ~/frontdoor-<group> [--port ${PORT}]
-  node frontdoor.mjs --preview
-  node frontdoor.mjs forget --keep ~/frontdoor-<group> <path in the folder>`;
+  node shoebox.mjs --folder ~/svrngs/<group> --keep ~/shoebox-<group> [--port ${PORT}]
+  node shoebox.mjs --preview
+  node shoebox.mjs forget --keep ~/shoebox-<group> <path in the folder>`;
 
 async function ask(question) {
   const lines = createInterface({ input: process.stdin, output: process.stdout });
@@ -46,21 +46,21 @@ async function runForget(values, positionals) {
   console.log(`Forgot ${done.path}. The history went from ${megabytes(done.before)} to ${megabytes(done.after)}.`);
   if (done.still)
     console.log(
-      `${done.path} is still in the folder, so Front Door keeps it as it is now. ` +
+      `${done.path} is still in the folder, so Shoebox keeps it as it is now. ` +
         'To be rid of it, delete it from the folder too, then forget it again.',
     );
 }
 
-async function runDoor(values) {
+async function runBox(values) {
   const port = values.port === undefined ? PORT : Number(values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Give --port as a number, such as 4410.');
-  let door;
+  let box;
   let previewBase;
   let release = async () => {};
   if (values.preview) {
     if (values.folder || values.keep) throw new Error('A preview makes its own example folder. Leave out --folder and --keep.');
     console.log('Making an example folder with a few versions…');
-    ({ door, base: previewBase } = await makePreview());
+    ({ box, base: previewBase } = await makePreview());
   } else {
     const opened = await openKeep({ folder: values.folder, keep: values.keep });
     release = await holdKeep(opened.keep);
@@ -69,24 +69,24 @@ async function runDoor(values) {
         `The history's password is in ${opened.password}. Without it nobody can read the history, ` +
           'this computer included. Keep a copy somewhere safe, such as a password manager.',
       );
-    door = new Door(opened);
+    box = new Box(opened);
   }
-  const server = await serveFrontDoor({ door, port, preview: Boolean(values.preview) }).catch((error) => {
+  const server = await serveShoebox({ box, port, preview: Boolean(values.preview) }).catch((error) => {
     void release();
     if (error.code !== 'EADDRINUSE') throw error;
-    throw new Error(`Port ${port} is taken. Is Front Door running already? Choose another with --port.`);
+    throw new Error(`Port ${port} is taken. Is Shoebox running already? Choose another with --port.`);
   });
-  await door.start();
+  await box.start();
   const at = `http://${LOOPBACK}:${server.address().port}/`;
-  if (values.preview) console.log(`Front Door preview: ${at} (example folder in ${previewBase})`);
+  if (values.preview) console.log(`Shoebox preview: ${at} (example folder in ${previewBase})`);
   else {
-    console.log(`Front Door is keeping every version of ${door.folder} in ${door.keep}.`);
+    console.log(`Shoebox is keeping every version of ${box.folder} in ${box.keep}.`);
     console.log(`Lend its page to the group from another terminal:`);
-    console.log(`  svrngs share ${server.address().port} --program frontdoor --group ${basename(door.folder)}`);
+    console.log(`  svrngs share ${server.address().port} --program shoebox --group ${basename(box.folder)}`);
   }
   const stop = async () => {
     server.close();
-    await door.close();
+    await box.close();
     await release();
     process.exit(0);
   };
@@ -108,10 +108,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     });
     if (values.help) console.log(USAGE);
     else if (positionals[0] === 'forget') await runForget(values, positionals.slice(1));
-    else if (positionals.length) throw new Error(`Front Door doesn't know "${positionals[0]}".\n\n${USAGE}`);
-    else await runDoor(values);
+    else if (positionals.length) throw new Error(`Shoebox doesn't know "${positionals[0]}".\n\n${USAGE}`);
+    else await runBox(values);
   } catch (error) {
-    console.error(`Front Door: ${error.message}`);
+    console.error(`Shoebox: ${error.message}`);
     process.exitCode = 1;
   }
 }

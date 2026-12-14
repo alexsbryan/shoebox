@@ -15,7 +15,7 @@ function when(ms) {
 const nameOf = (path) => path.split('/').at(-1);
 const query = (params) => new URLSearchParams(params).toString();
 const QUIET_REFRESH = 10_000;
-const LOST = 'Front Door isn’t answering. Check your connection, then try again.';
+const LOST = 'Shoebox isn’t answering. Check your connection, then try again.';
 
 let limit;
 let seen = '';
@@ -60,11 +60,11 @@ async function get(path, params = {}) {
   return answer;
 }
 
-// Only the door's own page sends this header, so another site can't make changes here.
+// Only Shoebox’s own page sends this header, so another site can't make changes here.
 async function post(path, params, body, type) {
   const res = await fetch(`api/${path}?${query(params)}`, {
     method: 'POST',
-    headers: { 'x-frontdoor-write': '1', 'content-type': type },
+    headers: { 'x-shoebox-write': '1', 'content-type': type },
     body,
   });
   const answer = await res.json().catch(() => null);
@@ -183,7 +183,7 @@ async function show({ moved = false } = {}) {
     seen = now;
     $('status').textContent = '';
   } catch (error) {
-    console.debug('frontdoor: the view could not be read', error);
+    console.debug('shoebox: the view could not be read', error);
     $('status').textContent = error.message;
   }
   if (moved) $(`${at.view}-title`).focus();
@@ -226,8 +226,8 @@ async function add(file, replace) {
       run: () => putBack(answer.path, answer.replaced, null, true),
     });
   } catch (error) {
-    console.debug('frontdoor: the upload was not confirmed', error);
-    say('Front Door couldn’t confirm that. Check the folder before trying again.');
+    console.debug('shoebox: the upload was not confirmed', error);
+    say('Shoebox couldn’t confirm that. Check the folder before trying again.');
   } finally {
     $('send').disabled = $('file').disabled = false;
   }

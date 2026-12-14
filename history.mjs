@@ -3,7 +3,7 @@ import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { debuglog } from 'node:util';
 
-const trace = debuglog('frontdoor');
+const trace = debuglog('shoebox');
 const FORMAT = 1;
 // Rebuilding reads one diff and one listing per snapshot; four at once keeps a laptop usable.
 const READERS_AT_ONCE = 4;

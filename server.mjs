@@ -18,9 +18,9 @@ const PAGE = new Map([
 export const PAGE_POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
   "form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
-// Everything else the door sends: were a browser ever to render it, the sandbox runs no script.
+// Everything else Shoebox sends: were a browser ever to render it, the sandbox runs no script.
 export const DATA_POLICY = "default-src 'none'; sandbox";
-const trace = debuglog('frontdoor');
+const trace = debuglog('shoebox');
 
 const json = (res, status, body) =>
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
@@ -44,7 +44,7 @@ const download = (res, name, size) =>
 
 async function readJson(req) {
   if (!req.headers['content-type']?.startsWith('application/json'))
-    throw new Refused(400, 'Send that from the Front Door page.');
+    throw new Refused(400, 'Send that from the Shoebox page.');
   if (Number(req.headers['content-length']) > JSON_LIMIT) throw new Refused(413, 'That request is too big.');
   const chunks = [];
   let size = 0;
@@ -86,13 +86,13 @@ async function sendVersion(res, { child, size, name }) {
   }
   const code = await ended;
   if (code !== 0) {
-    console.error(`Front Door: a download stopped: restic dump exited ${code}: ${said.trim()}`);
+    console.error(`Shoebox: a download stopped: restic dump exited ${code}: ${said.trim()}`);
     return res.destroy();
   }
   res.end();
 }
 
-export async function serveFrontDoor({ door, port = 4410, preview = false }) {
+export async function serveShoebox({ box, port = 4410, preview = false }) {
   async function handle(req, res) {
     res.setHeader('cache-control', 'no-store');
     res.setHeader('x-content-type-options', 'nosniff');
@@ -105,26 +105,26 @@ export async function serveFrontDoor({ door, port = 4410, preview = false }) {
       if (key || person || req.headers.host !== `${LOOPBACK}:${req.socket.localPort}`)
         throw new Refused(403, 'Open the preview at its address on this computer.');
     } else if (!key || !person) {
-      throw new Refused(403, 'Open Front Door from your group’s page.');
+      throw new Refused(403, 'Open Shoebox from your group’s page.');
     }
     const who = preview ? 'You' : Buffer.from(person, 'latin1').toString('utf8');
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     const ask = (name) => url.searchParams.get(name);
     if (req.method === 'POST') {
-      // A form on another site can post here, but it cannot add this header: only the door's page sends it.
-      if (req.headers['x-frontdoor-write'] !== '1') {
+      // A form on another site can post here, but it cannot add this header: only Shoebox's page sends it.
+      if (req.headers['x-shoebox-write'] !== '1') {
         trace('refused a %s without the page header', path);
-        throw new Refused(403, 'Make changes from the Front Door page.');
+        throw new Refused(403, 'Make changes from the Shoebox page.');
       }
       if (path === '/api/restore') {
         const asked = await readJson(req);
-        return json(res, 200, await door.restore({ path: asked.path, version: asked.version, person: who }));
+        return json(res, 200, await box.restore({ path: asked.path, version: asked.version, person: who }));
       }
       if (path === '/api/add') {
         const length = Number(req.headers['content-length'] ?? 0);
         const body = req.iterator({ destroyOnReturn: false });
-        const done = await door.add({
+        const done = await box.add({
           dir: ask('dir') ?? '',
           name: ask('name'),
           body,
@@ -143,29 +143,29 @@ export async function serveFrontDoor({ door, port = 4410, preview = false }) {
         return res.writeHead(200, { 'content-type': page[1] }).end(bytes);
       }
       if (path === '/api/list')
-        return json(res, 200, { ...(await door.list(ask('dir') ?? '')), preview, limit: door.uploadLimit });
-      if (path === '/api/versions') return json(res, 200, await door.versions(ask('path')));
-      if (path === '/api/deleted') return json(res, 200, { files: await door.deleted() });
+        return json(res, 200, { ...(await box.list(ask('dir') ?? '')), preview, limit: box.uploadLimit });
+      if (path === '/api/versions') return json(res, 200, await box.versions(ask('path')));
+      if (path === '/api/deleted') return json(res, 200, { files: await box.deleted() });
       if (path === '/api/file') {
-        const { handle, size, name } = await door.openCurrent(ask('path'));
+        const { handle, size, name } = await box.openCurrent(ask('path'));
         download(res, name, size);
         return pipeline(handle.createReadStream(), res);
       }
-      if (path === '/api/version') return sendVersion(res, await door.openVersion(ask('path'), ask('version')));
+      if (path === '/api/version') return sendVersion(res, await box.openVersion(ask('path'), ask('version')));
     }
-    throw new Refused(404, 'Front Door could not find that.');
+    throw new Refused(404, 'Shoebox could not find that.');
   }
 
   const server = createServer({ requestTimeout: 30 * 60_000 }, (req, res) => {
     handle(req, res).catch((error) => {
       if (error instanceof Refused) trace('%s %s: %s', req.method, req.url, error.message);
-      else console.error(`Front Door: ${req.method} ${req.url}: ${error.message}`);
+      else console.error(`Shoebox: ${req.method} ${req.url}: ${error.message}`);
       if (res.destroyed) return;
       if (res.headersSent) return res.destroy();
       if (!req.complete) res.shouldKeepAlive = false;
       const status = error instanceof Refused ? error.status : 500;
       json(res, status, {
-        words: status === 500 ? 'The computer running Front Door couldn’t finish that. Try again.' : error.message,
+        words: status === 500 ? 'The computer running Shoebox couldn’t finish that. Try again.' : error.message,
         ...(error.kind ? { kind: error.kind } : {}),
       });
     });
