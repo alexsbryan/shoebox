@@ -1,0 +1,11 @@
+{
+  "name": "frontdoor",
+  "version": "0.1.0",
+  "description": "Keeps every version of a group's shared folder in restic, and lends a page to browse and put back any of them.",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "bin": { "frontdoor": "frontdoor.mjs" },
+  "scripts": { "test": "node --test 'test/*.test.mjs'" }
+}

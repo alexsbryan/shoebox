@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Front Door</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="index.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Front Door</h1>
+    <p id="intro">The group’s folder as it is now, and every version saved before.</p>
+    <nav aria-label="Front Door">
+      <ul>
+        <li><a id="to-folder" href="#dir=">Folder</a></li>
+        <li><a id="to-deleted" href="#deleted">Deleted files</a></li>
+      </ul>
+    </nav>
+    <div id="outcome">
+      <p id="said" role="status" tabindex="-1"></p>
+      <button id="act" type="button" aria-describedby="said" hidden></button>
+    </div>
+    <p id="status" role="status"></p>
+
+    <section id="folder-view" aria-labelledby="folder-title" hidden>
+      <h2 id="folder-title" tabindex="-1">The group’s folder</h2>
+      <nav aria-label="Where you are"><ol id="trail"></ol></nav>
+      <ul id="entries" class="rows"></ul>
+      <form id="add">
+        <label for="file">Add a file to this folder</label>
+        <input id="file" name="file" type="file" aria-describedby="add-help">
+        <small id="add-help">It reaches everyone in the group.</small>
+        <button id="send" type="submit">Add</button>
+      </form>
+    </section>
+
+    <section id="versions-view" aria-labelledby="versions-title" hidden>
+      <h2 id="versions-title" tabindex="-1">Versions</h2>
+      <p id="versions-where"></p>
+      <p id="versions-help">Each version is the file as it was saved then. Putting one back keeps the
+        current file as a version too, so you can undo it.</p>
+      <ol id="versions" class="rows"></ol>
+    </section>
+
+    <section id="deleted-view" aria-labelledby="deleted-title" hidden>
+      <h2 id="deleted-title" tabindex="-1">Deleted files</h2>
+      <p>Files that were in the folder and aren’t now. Restore one to put it back where it was.</p>
+      <ul id="deleted" class="rows"></ul>
+    </section>
+  </main>
+</body>
+</html>
