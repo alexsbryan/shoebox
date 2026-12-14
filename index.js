@@ -6,7 +6,12 @@ const size = (bytes) =>
     : bytes < 1024 ** 2
       ? `${(bytes / 1024).toFixed(1)} KiB`
       : `${+(bytes / 1024 ** 2).toFixed(1)} MiB`;
-const when = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+// The year only when it isn't this one: rows stay short enough for a phone.
+function when(ms) {
+  const at = new Date(ms);
+  const year = at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
+  return at.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...year });
+}
 const nameOf = (path) => path.split('/').at(-1);
 const query = (params) => new URLSearchParams(params).toString();
 const QUIET_REFRESH = 10_000;
@@ -22,6 +27,13 @@ function el(tag, props = {}, ...children) {
   node.append(...children);
   return node;
 }
+
+// A time that never breaks across lines, so "7:47 AM" doesn't split at a phone's edge.
+function stamp(ms) {
+  return el('time', { dateTime: new Date(ms).toISOString(), textContent: when(ms) });
+}
+
+const count = (n) => (n === 1 ? '1 version' : `${n} versions`);
 
 // Tell what happened, with at most one follow-up (such as Undo), and bring it into view.
 function say(words, action) {
@@ -63,15 +75,12 @@ function fileRow(dir, entry) {
   const path = dir ? `${dir}/${entry.name}` : entry.name;
   const id = `n${ids++}`;
   const name = el('a', { id, href: `api/file?${query({ path })}`, textContent: entry.name });
-  const meta = el('span', { className: 'meta', textContent: `${size(entry.size)} · changed ${when(entry.changed)}` });
   const versions = entry.versions
-    ? el('a', {
-        href: `#${query({ file: path })}`,
-        textContent: entry.versions === 1 ? '1 version' : `${entry.versions} versions`,
-      })
-    : el('span', { className: 'meta', textContent: 'Not saved yet' });
-  versions.setAttribute('aria-describedby', id);
-  return el('li', {}, name, ' ', meta, ' ', versions);
+    ? el('a', { href: `#${query({ file: path })}`, textContent: count(entry.versions) })
+    : 'not saved yet';
+  if (entry.versions) versions.setAttribute('aria-describedby', id);
+  const meta = el('span', { className: 'meta' }, `${size(entry.size)} · changed `, stamp(entry.changed), ' · ', versions);
+  return el('li', {}, name, ' ', meta);
 }
 
 function folderRow(dir, entry) {
@@ -95,6 +104,8 @@ function showFolder(dir, list) {
     trail.push(el('li', {}, link));
   });
   $('trail').replaceChildren(...trail);
+  // At the top the trail would be one link, the same as the Folder link above it.
+  $('where-nav').hidden = !dir;
   const rows = list.entries.map((entry) => folderRow(dir, entry));
   $('entries').replaceChildren(...(rows.length ? rows : [el('li', { textContent: 'Nothing here yet.' })]));
   $('to-deleted').textContent = list.deleted ? `Deleted files (${list.deleted})` : 'Deleted files';
@@ -115,7 +126,7 @@ function showVersions(path, file) {
   );
   const rows = file.versions.map((version, i) => {
     const id = `v${ids++}`;
-    const label = el('span', { id, textContent: `Saved ${when(version.at)}${i === 0 ? ' (latest)' : ''}` });
+    const label = el('span', { id }, 'Saved ', stamp(version.at), i === 0 ? ' (latest)' : '');
     const meta = el('span', { className: 'meta', textContent: size(version.size) });
     const download = el('a', { href: `api/version?${query({ path, version: version.version })}`, textContent: 'Download' });
     download.setAttribute('aria-describedby', id);
@@ -136,12 +147,12 @@ function showDeleted(files) {
   const rows = files.map((file) => {
     const id = `d${ids++}`;
     const label = el('strong', { id, textContent: file.path });
-    const meta = el('span', {
-      className: 'meta',
-      textContent: `${file.at ? `deleted ${when(file.at)}` : 'not in the folder now'} · ${
-        file.versions === 1 ? '1 version' : `${file.versions} versions`
-      }`,
-    });
+    const meta = el(
+      'span',
+      { className: 'meta' },
+      ...(file.at ? ['deleted ', stamp(file.at)] : ['not in the folder now']),
+      ` · ${count(file.versions)}`,
+    );
     const restore = el('button', { type: 'button', textContent: 'Restore' });
     restore.setAttribute('aria-describedby', id);
     restore.onclick = () => putBack(file.path, file.version, file.at);

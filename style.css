@@ -2,17 +2,23 @@
 :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
 main { max-width: 42rem; margin: 1.5rem auto; padding: 0 1rem; overflow-wrap: anywhere; }
 h1, h2 { line-height: 1.15; margin-block: 0.5rem; }
-nav ul, nav ol { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0.5rem 0; list-style: none; }
+nav ul, nav ol { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0.25rem 0; list-style: none; }
+nav a { display: inline-block; padding-block: 0.5rem; }
 #trail li + li::before { content: "/ "; color: GrayText; }
-a, button { min-height: 2.75rem; }
-nav a, .rows a { display: inline-block; padding-block: 0.6rem; }
 button, input { font: inherit; }
-button { padding: 0.3rem 1rem; }
-.rows { padding: 0; list-style: none; }
-.rows li { border-top: 1px solid GrayText; padding: 0.25rem 0; }
+button { min-height: 2.75rem; padding: 0.2rem 0.9rem; }
+/* A row: the name, then size, time and versions after it, wrapping only between those parts. */
+.rows { padding: 0; margin: 0.5rem 0; list-style: none; }
+.rows li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.6rem;
+  border-top: 1px solid GrayText; padding: 0.35rem 0; line-height: 1.35;
+}
 .rows li:last-child { border-bottom: 1px solid GrayText; }
+/* Padding widens a link's tap area without spacing the row out. */
+.rows a { padding-block: 0.3rem; }
 .meta { font-size: 0.875rem; color: GrayText; }
-.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; }
+time { white-space: nowrap; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.9rem; }
 form { display: grid; gap: 0.5rem; margin-block: 1.5rem; padding-top: 1rem; border-top: 3px solid CanvasText; }
 form button { justify-self: start; }
 input[type=file] { max-width: 100%; }

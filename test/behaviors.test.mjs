@@ -299,3 +299,15 @@ test('a second start keeps the same history; a keep folder serves one group fold
   await rm(join(keep, 'password'));
   await assert.rejects(openKeep({ folder, keep }), /password file .* is missing/);
 });
+
+test('after an action, Tab goes from the message to its follow-up, then into the view', async () => {
+  const page = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const script = await readFile(new URL('../index.js', import.meta.url), 'utf8');
+  const at = (id) => page.indexOf(`id="${id}"`);
+  assert.ok(at('said') > 0 && at('said') < at('act') && at('act') < at('folder-view'), 'message, Undo, then the views');
+  assert.match(page, /<p id="said" role="status" tabindex="-1">/);
+  assert.match(page, /<button id="act" type="button" aria-describedby="said" hidden>/);
+  assert.match(script, /\$\('said'\)\.focus\(/);
+  assert.match(page, /<nav id="where-nav" aria-label="Where you are" hidden>/, 'no trail at the top');
+  assert.doesNotMatch(page + script, /\sstyle=|\.style\b|cssText|<style/, 'no inline style for the policy to refuse');
+});
