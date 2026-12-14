@@ -1,7 +1,7 @@
 {
   "name": "shoebox",
   "version": "0.1.0",
-  "description": "Keeps every version of a group's shared folder in restic, and lends a page to browse and put back any of them.",
+  "description": "Keeps every version of a group's shared folder in restic, lends a page to browse and put back any of them, and backs up your folders to a friend's computer.",
   "license": "AGPL-3.0-or-later",
   "private": true,
   "type": "module",

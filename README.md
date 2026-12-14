@@ -75,6 +75,55 @@ node shoebox.mjs forget --keep ~/shoebox-Bookclub "notes/passwords.txt"
 
 It asks you to type `yes` first.
 
+## Back up to a friend
+
+Shoebox can also back up your own folders to a friend's computer in your
+group. They lend some disk space; you back up to it. Only you can read
+what's in it, and nothing on your computer, you or a virus, can delete it
+through svrngs.
+
+**Your friend** picks a folder for it and runs:
+
+```sh
+node shoebox.mjs space --space ~/shoebox-space
+```
+
+and leaves it running. In a second terminal window:
+
+```sh
+svrngs share 4411 --program shoebox-space --group Bookclub
+```
+
+Only they can see how much it holds, at `http://127.0.0.1:4411/`.
+
+**You** name your folders and the friend:
+
+```sh
+node shoebox.mjs backup ~/Documents ~/Pictures --to Bea
+```
+
+The first time, it prints your **backup code**, one line starting
+`shoebox1-`. Save it somewhere safe, like your password manager or on
+paper. It's the only way to open your backup: lose it, and nobody can get
+your files back, your friend included. After that it backs up every hour
+while it runs, and says how each one went. `--once` backs up once and
+stops.
+
+If your friend's computer is off, Shoebox says so and tries again in ten
+minutes.
+
+## Get your files back
+
+On any computer in the group, even a new one, with only the code:
+
+```sh
+node shoebox.mjs restore --code shoebox1-… --from Bea
+```
+
+Your files come back into a new folder, `shoebox-restore-<date>`, under
+their full path. Shoebox never writes over a folder that's there. Use
+`--to` to choose another new folder.
+
 ## Good to know
 
 - **The history is on one computer.** If its disk dies, the history goes
@@ -88,6 +137,11 @@ It asks you to type `yes` first.
   inside Shoebox.
 - **It skips clutter** such as `.DS_Store`, Office lock files, editor swap
   files and unfinished downloads.
+- **A backup at a friend's only grows.** Nothing in it can be deleted
+  through svrngs, so old versions are never thinned out. Ask before you
+  send a friend a lot.
+- **Your friend can see how much you store, never what.** Each backup is
+  encrypted with its code.
 
 ## How it works
 
@@ -98,6 +152,12 @@ Anything added or put back from the page is written under a temporary name
 first and then moved into place, so svrngs never sends anyone a
 half-written file. Before Shoebox replaces a file, it makes sure the
 current copy is already saved.
+
+A friend's space is a restic repository per backup, reached through
+svrngs. The backup code names its folder and holds its password. Every file
+restic sends is named by the hash of its bytes; the space checks that, keeps
+each file once, never replaces or deletes one (except restic's locks), and
+writes it under a temporary name first, so a cut upload leaves nothing.
 
 `node --test 'test/*.test.mjs'` runs the tests against real restic. They
 take a couple of minutes.
