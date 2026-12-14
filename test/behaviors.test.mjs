@@ -42,6 +42,22 @@ test('a file changed several times shows that many versions, newest first; a tou
   assert.equal(listed.find((e) => e.name === 'doc.txt').versions, 4);
 });
 
+test('a file changed, deleted, re-created and changed: each version opens with its own bytes', async (t) => {
+  const { folder, door } = await setup(t, { files: { 'keep.txt': 'k' } });
+  const steps = ['made', 'changed', null, 're-created', 'changed again'];
+  for (const text of steps) {
+    if (text === null) await rm(join(folder, 'plan.txt'));
+    else await writeFile(join(folder, 'plan.txt'), text);
+    await door.snapshot();
+  }
+  const { json, get } = await serve(t, door);
+  const { body } = await json('api/versions', { path: 'plan.txt' });
+  const texts = [];
+  for (const v of body.versions) texts.push(await (await get('api/version', { path: 'plan.txt', version: v.version })).text());
+  assert.deepEqual(texts, ['changed again', 're-created', 'changed', 'made']);
+  assert.deepEqual(door.history.data.files['plan.txt'].map((e) => e.kind), ['+', 'M', '-', '+', 'M']);
+});
+
 test('a deleted file is listed under Deleted files and can be restored, folders and all', async (t) => {
   const { folder, door } = await setup(t, { files: { 'trip/plan.txt': 'Saturday', 'keep.txt': 'k' } });
   await door.snapshot();
