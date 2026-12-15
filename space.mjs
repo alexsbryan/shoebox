@@ -119,6 +119,19 @@ async function usage(root, used, size) {
 }
 
 // `size` is how many bytes the space lends in all; undefined lends without a limit.
+// Reads what is left of a request's body and keeps none of it; fails past `most` bytes or if the body is cut.
+function drained(req, most) {
+  return new Promise((done, fail) => {
+    let got = 0;
+    req.on('data', (chunk) => {
+      got += chunk.length;
+      if (got > most) fail(new Error('too much to drain'));
+    });
+    req.once('end', done).once('error', fail).once('close', () => (req.complete ? done() : fail(new Error('cut'))));
+    req.resume();
+  });
+}
+
 export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT, size }) {
   if (!space) throw new Error('Say which folder to lend with --space <folder>, such as --space ~/shoebox-space.');
   await mkdir(space, { recursive: true, mode: 0o700 });
@@ -300,11 +313,16 @@ export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT,
       else console.error(`Shoebox space: ${req.method} ${req.url.slice(0, 120)}: ${error.message}`);
       if (res.destroyed) return;
       if (res.headersSent) return res.destroy();
-      if (!req.complete) res.shouldKeepAlive = false;
       const status = error instanceof Refused ? error.status : 500;
-      res
-        .writeHead(status, { 'content-type': 'text/plain; charset=utf-8' })
-        .end(status === 500 ? 'The space couldn’t finish that. Try again.' : error.message);
+      const answer = () =>
+        res
+          .writeHead(status, { 'content-type': 'text/plain; charset=utf-8' })
+          .end(status === 500 ? 'The space couldn’t finish that. Try again.' : error.message);
+      if (req.complete || req.destroyed) return answer();
+      // svrngs takes an answer before the body's end as a cut connection, and tells restic 502, which it retries.
+      // So a refusal waits for the body, up to a file's limit; past that, the connection is cut.
+      res.shouldKeepAlive = false;
+      drained(req, limit).then(answer, () => res.destroy());
     });
   });
   server.listen(port, LOOPBACK);

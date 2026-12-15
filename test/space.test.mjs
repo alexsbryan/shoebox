@@ -198,6 +198,28 @@ const chunked = (url, bytes) =>
     out.end(bytes.subarray(300_000));
   });
 
+// svrngs, sending a body on, takes an answer before the body's end as a cut connection, and tells restic 502.
+test('a full space answers its 507 once the body is in, never partway through it', async (t) => {
+  const { at } = await space(t, { size: 1_000_000 });
+  const id = randomBytes(16).toString('hex');
+  assert.equal((await post(at, `${id}/?create=true`)).status, 200);
+  const over = randomBytes(2_000_000);
+  let answered = null;
+  const out = request(`${at}${id}/data/${sha(over)}`, {
+    method: 'POST',
+    headers: { ...lent, 'content-length': over.length },
+  });
+  const status = new Promise((done, fail) => {
+    out.on('response', (res) => done((answered = res.resume().statusCode)));
+    out.on('error', fail);
+  });
+  out.write(over.subarray(0, 500_000));
+  await sleep(300);
+  assert.equal(answered, null, 'no answer while the body is still coming');
+  out.end(over.subarray(500_000));
+  assert.equal(await status, 507);
+});
+
 test('the size limit: past it is a 507 that keeps nothing; a file counts once; the total holds across a restart', async (t) => {
   const size = 1_000_000;
   const { at, root, server } = await space(t, { size });
