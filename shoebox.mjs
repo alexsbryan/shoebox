@@ -138,17 +138,16 @@ async function runBackup(values, positionals) {
   }
   const keep = await openBackupKeep({ keep: values.keep, friend: values.to, folders });
   const ask = svrngsAsk();
+  const showCode = (code) => {
+    console.log(`\nYour backup code:\n\n  ${code}\n`);
+    console.log('Save it somewhere safe, such as your password manager, or write it down. It is the only way to');
+    console.log(`open this backup: without it, nobody can get your files back, ${values.to} included.`);
+    console.log(`This computer keeps a copy in ${keep}, which is lost with this computer.\n`);
+  };
   for (;;) {
-    const ran = await backupOnce({ ask, friend: values.to, group: values.group, folders, keep }).catch((error) => ({
-      is: 'failed',
-      words: error.message,
-    }));
-    if (ran.code) {
-      console.log(`\nYour backup code:\n\n  ${ran.code}\n`);
-      console.log('Save it somewhere safe, such as your password manager, or write it down. It is the only way to');
-      console.log(`open this backup: without it, nobody can get your files back, ${values.to} included.`);
-      console.log(`This computer keeps a copy in ${keep}, which is lost with this computer.\n`);
-    }
+    const ran = await backupOnce({ ask, friend: values.to, group: values.group, folders, keep, onCode: showCode }).catch(
+      (error) => ({ is: 'failed', words: error.message }),
+    );
     const ok = ran.is === 'done' || ran.is === 'unchanged';
     if (values.once) {
       console.log(`${clock()}  ${ran.words}`);

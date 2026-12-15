@@ -150,8 +150,8 @@ async function reach({ ask, friend, group }) {
   return { space, at: await connect(ask, space.key) };
 }
 
-// One backup run: { is: done|unchanged|away|failed, words, code? }. `code` is set the one time the backup is made.
-export async function backupOnce({ ask, friend, group, folders, keep, bin }) {
+// One backup run: { is: done|unchanged|away|full|failed, words }. onCode hears the code once, as it becomes the backup's.
+export async function backupOnce({ ask, friend, group, folders, keep, bin, onCode }) {
   const reached = await reach({ ask, friend, group });
   if (reached.outcome) return reached.outcome;
   const { space, at } = reached;
@@ -186,10 +186,13 @@ export async function backupOnce({ ask, friend, group, folders, keep, bin }) {
     trace('making the backup at the space');
     await restic.init();
   }
-  if (fresh) await rename(join(keep, NEW_CODE_FILE), join(keep, CODE_FILE));
+  if (fresh) {
+    await rename(join(keep, NEW_CODE_FILE), join(keep, CODE_FILE));
+    // Said before the backup runs, so a first run that fails after this still shows the one code that opens it.
+    onCode?.(code);
+  }
   // Only locks whose process is gone are removed, such as one a run cut off by an outage left.
   await restic.unlock();
-  const made = fresh ? { code } : {};
   let out;
   try {
     out = await restic.run(
@@ -206,7 +209,6 @@ export async function backupOnce({ ask, friend, group, folders, keep, bin }) {
       return {
         is: 'failed',
         words: `${name}’s space filled up during this backup. Ask ${name} to lend more with --size.`,
-        ...made,
       };
     throw error;
   }
@@ -218,12 +220,12 @@ export async function backupOnce({ ask, friend, group, folders, keep, bin }) {
   const is = summary.snapshot_id ? 'done' : 'unchanged';
   // A folder above the ones backed up changing is a new snapshot too, of a few KB; for the person, nothing changed.
   if (!summary.files_new && !summary.files_changed)
-    return { is, words: `No new or changed files since the last backup to ${name}.${missed}`, ...made };
+    return { is, words: `No new or changed files since the last backup to ${name}.${missed}` };
   const sent = summary.data_added_packed ?? summary.data_added ?? 0;
   const words =
     `Backed up to ${name}: ${summary.files_new} new and ${summary.files_changed} changed ` +
     `of ${summary.total_files_processed} files, ${sizeWords(sent)} sent.${missed}`;
-  return { is, words, ...made };
+  return { is, words };
 }
 
 const today = () => new Date().toLocaleDateString('en-CA');

@@ -39,15 +39,17 @@ async function friends(t, options) {
 
 test('a backup through the lend, then restored byte-exact on another computer with only the code', async (t) => {
   const { base, root, through, folder, keep, ask } = await friends(t);
-  const first = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep });
+  const shown = [];
+  const onCode = (code) => shown.push(code);
+  const first = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep, onCode });
   assert.equal(first.is, 'done', first.words);
   assert.match(first.words, /^Backed up to Bea: 2 new and 0 changed of 2 files/);
   const code = (await readFile(join(keep, 'code'), 'utf8')).trim();
-  assert.equal(first.code, code);
+  assert.deepEqual(shown, [code]);
   assert.equal((await stat(join(keep, 'code'))).mode & 0o777, 0o600);
   assert.deepEqual(ask.asked, ['/v1/groups', '/v1/lends?namespace=g1', '/v1/play']);
-  const again = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep });
-  assert.equal(again.code, undefined);
+  const again = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep, onCode });
+  assert.equal(shown.length, 1, 'the code is said once');
   assert.equal(again.words, 'No new or changed files since the last backup to Bea.');
   await writeFile(join(folder, 'letters', 'dear bea.txt'), 'Thanks again.\n');
   assert.equal((await backupOnce({ ask, friend: 'Bea', folders: [folder], keep })).is, 'done');
@@ -113,6 +115,17 @@ test('an away friend is said plainly, before restic runs at all', async (t) => {
   assert.deepEqual(await readdir(base).then((names) => names.includes('r')), false);
 });
 
+test('a first run that fails once the backup is made still shows its code, and only then', async (t) => {
+  const { base, folder, keep, ask } = await friends(t);
+  const shown = [];
+  const gone = join(base, 'not-there');
+  await assert.rejects(backupOnce({ ask, friend: 'Bea', folders: [gone], keep, onCode: (code) => shown.push(code) }));
+  assert.equal(shown.length, 1, 'the one code that opens the backup was said');
+  assert.equal((await readFile(join(keep, 'code'), 'utf8')).trim(), shown[0]);
+  await backupOnce({ ask, friend: 'Bea', folders: [folder], keep, onCode: (code) => shown.push(code) });
+  assert.equal(shown.length, 1, 'and never again');
+});
+
 test('a full space is said plainly, before restic runs at all', async (t) => {
   const { base, folder, keep, ask } = await friends(t, { size: 10e6 });
   const full = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep, bin: join(base, 'no-restic-here') });
@@ -125,9 +138,10 @@ test(fills, { timeout: 60_000 }, async (t) => {
   const { root, folder, keep, ask } = await friends(t, { size: ROOM_MARGIN + 5e6 });
   await writeFile(join(folder, 'video.mov'), randomBytes(ROOM_MARGIN + 20e6));
   const start = Date.now();
-  const ran = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep });
+  const shown = [];
+  const ran = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep, onCode: (code) => shown.push(code) });
   assert.equal(ran.words, 'Bea’s space filled up during this backup. Ask Bea to lend more with --size.');
-  assert.match(ran.code, /^shoebox1-/, 'a first run still gives its code');
+  assert.match(shown[0], /^shoebox1-/, 'a first run still gives its code');
   assert.ok(Date.now() - start < 20_000, `took ${Date.now() - start} ms`);
   // A pack restic gave up on mid-send is dropped as its connection closes, a moment after restic exits.
   for (let i = 0; i < 40 && (await readdir(join(root, '.incoming'))).length; i++) await sleep(50);
