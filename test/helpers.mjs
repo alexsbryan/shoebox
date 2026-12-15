@@ -91,6 +91,8 @@ export async function lend(t, to, { cut = () => undefined, key = 'a'.repeat(64) 
       },
     );
     out.on('error', () => res.destroy());
+    // The asker gone mid-upload is gone for the space too, as through svrngs.
+    req.on('close', () => req.complete || out.destroy());
     const after = cut(req);
     if (after === undefined) return req.pipe(out);
     let passed = 0;

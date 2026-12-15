@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Restic } from '../restic.mjs';
+import { serveSpace } from '../space.mjs';
 import { lend, space } from './helpers.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -186,4 +187,56 @@ test('restic’s protocol: identical bytes again answer 200, Range reads, and v1
   assert.deepEqual(await v2.json(), [{ name: pack.slice(5), size: 300_000 }]);
   const v1 = await ask(at, `${id}/keys/`);
   assert.deepEqual(await v1.json(), [Object.keys(files).find((p) => p.startsWith('keys/')).slice(5)]);
+});
+
+// A body sent in chunks, with no Content-Length: the space learns its size only as it reads.
+const chunked = (url, bytes) =>
+  new Promise((done, fail) => {
+    const out = request(url, { method: 'POST', headers: lent }, (res) => done(res.resume().statusCode));
+    out.on('error', fail);
+    out.write(bytes.subarray(0, 300_000));
+    out.end(bytes.subarray(300_000));
+  });
+
+test('the size limit: past it is a 507 that keeps nothing; a file counts once; the total holds across a restart', async (t) => {
+  const size = 1_000_000;
+  const { at, root, server } = await space(t, { size });
+  const id = randomBytes(16).toString('hex');
+  const room = async (to) => Number((await ask(to, `${id}/config`)).headers.get('x-shoebox-room'));
+  assert.equal((await post(at, `${id}/?create=true`)).status, 200);
+  const first = randomBytes(600_000);
+  assert.equal((await post(at, `${id}/data/${sha(first)}`, first)).status, 200);
+  assert.equal((await post(at, `${id}/data/${sha(first)}`, first)).status, 200);
+  assert.equal(await room(at), 400_000, 'sent twice, counted once');
+  const lock = randomBytes(100);
+  assert.equal((await post(at, `${id}/locks/${sha(lock)}`, lock)).status, 200);
+  assert.equal(await room(at), 399_900);
+  assert.equal((await ask(at, `${id}/locks/${sha(lock)}`, { method: 'DELETE' })).status, 200);
+  assert.equal(await room(at), 400_000, 'a lock removed gives its room back');
+  const over = randomBytes(500_000);
+  assert.equal((await post(at, `${id}/data/${sha(over)}`, over)).status, 507);
+  assert.equal(await chunked(`${at}${id}/data/${sha(over)}`, over), 507);
+  assert.equal(await exists(onDisk(root, id, `data/${sha(over)}`)), false);
+  assert.deepEqual(await readdir(join(root, '.incoming')), []);
+
+  // Started again, the space counts what it holds before it takes anything.
+  server.closeAllConnections();
+  await new Promise((done) => server.close(done));
+  const again = await serveSpace({ space: root, port: 0, size });
+  t.after(() => {
+    again.closeAllConnections();
+    return new Promise((done) => again.close(done));
+  });
+  const at2 = `http://127.0.0.1:${again.address().port}/`;
+  assert.equal(await room(at2), 400_000);
+  assert.equal((await post(at2, `${id}/data/${sha(over)}`, over)).status, 507);
+  const fits = randomBytes(400_000);
+  assert.equal((await post(at2, `${id}/data/${sha(fits)}`, fits)).status, 200);
+  assert.equal(await room(at2), 0);
+
+  // The host's page: the limit, the total, and each backup by its first 8 characters only.
+  const page = await (await fetch(at2)).text();
+  assert.match(page, new RegExp(`^1 backup, 1 MB used of 1 MB\\.\\n  ${id.slice(0, 8)}  1 MB, last written `, 'm'));
+  assert.ok(!page.includes(id));
+  assert.equal((await ask(at2, '')).status, 404, 'never through the lend');
 });

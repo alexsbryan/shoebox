@@ -25,6 +25,11 @@ const INCOMING = '.incoming';
 const V1 = 'application/vnd.x.restic.rest.v1';
 const V2 = 'application/vnd.x.restic.rest.v2';
 const NOT_HERE = 'Nothing is here by that name.';
+// restic 0.19 takes 507 as final and stops the run; a 413 it would retry for 15 minutes.
+const FULL = 'This space is full. Ask the friend who lends it for more room.';
+// The room left, on the check a backup run makes first: Shoebox's own header, on none of restic's paths.
+export const ROOM = 'x-shoebox-room';
+const UNITS = { MB: 1e6, GB: 1e9, TB: 1e12 };
 
 const absent = (error) => {
   if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
@@ -62,34 +67,50 @@ export function parseRange(header, size) {
   return start >= size || start > end ? false : { start, end };
 }
 
-const sizeWords = (bytes) =>
-  bytes >= 1024 ** 3
-    ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
-    : bytes >= 1024 ** 2
-      ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
-      : `${Math.ceil(bytes / 1024)} KB`;
+// Decimal units, as disks are sold, so --size 200GB reads back as 200 GB.
+export const sizeWords = (bytes) => {
+  const [unit, per] = Object.entries(UNITS).findLast(([, per]) => bytes >= per) ?? ['KB', 1e3];
+  return `${unit === 'KB' ? Math.ceil(bytes / per) : Number((bytes / per).toFixed(1))} ${unit}`;
+};
 
-// What the space holds, for its host's eyes only: how much, how many backups, and the last write.
-async function usage(root) {
-  let backups = 0;
-  let bytes = 0;
-  let last = 0;
+// --size: a number and MB, GB or TB. None is no limit.
+export function parseSize(text) {
+  if (text === undefined) return undefined;
+  const read = /^(\d+(?:\.\d+)?) ?(MB|GB|TB)$/i.exec(text.trim());
+  if (!read || !(Number(read[1]) > 0)) throw new Error('Give --size as an amount in MB, GB or TB, such as --size 200GB.');
+  return Math.floor(Number(read[1]) * UNITS[read[2].toUpperCase()]);
+}
+
+// Each backup's bytes and last write, walked from disk.
+async function tally(root) {
+  const backups = [];
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!entry.isDirectory() || !ID.test(entry.name)) continue;
-    backups += 1;
+    const backup = { id: entry.name, bytes: 0, last: 0 };
     for (const file of await readdir(join(root, entry.name), { withFileTypes: true, recursive: true })) {
       if (!file.isFile()) continue;
       const seen = await stat(join(file.parentPath, file.name)).catch(absent);
       if (!seen) continue;
-      bytes += seen.size;
-      last = Math.max(last, seen.mtimeMs);
+      backup.bytes += seen.size;
+      backup.last = Math.max(backup.last, seen.mtimeMs);
     }
+    backups.push(backup);
   }
+  return backups;
+}
+
+// What the space holds, for its host's eyes only. A backup is shown by its first 8 characters: the whole id opens it.
+async function usage(root, used, size) {
+  const backups = await tally(root);
+  const limit = size === undefined ? 'with no limit' : `of ${sizeWords(size)}`;
   return [
     `Shoebox space in ${root}`,
     '',
-    `${backups === 1 ? '1 backup' : `${backups} backups`}, ${sizeWords(bytes)} used.`,
-    last ? `Last written ${new Date(last).toLocaleString()}.` : 'Nothing written yet.',
+    `${backups.length === 1 ? '1 backup' : `${backups.length} backups`}, ${sizeWords(used)} used ${limit}.`,
+    ...backups.map(({ id, bytes, last }) => {
+      const written = last ? `last written ${new Date(last).toLocaleString()}` : 'nothing written yet';
+      return `  ${id.slice(0, 8)}  ${sizeWords(bytes)}, ${written}`;
+    }),
     '',
     'Only you see this page. Each backup is encrypted with its owner’s code, so you can’t read them, and they',
     'can’t delete anything here through svrngs.',
@@ -97,7 +118,8 @@ async function usage(root) {
   ].join('\n');
 }
 
-export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT }) {
+// `size` is how many bytes the space lends in all; undefined lends without a limit.
+export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT, size }) {
   if (!space) throw new Error('Say which folder to lend with --space <folder>, such as --space ~/shoebox-space.');
   await mkdir(space, { recursive: true, mode: 0o700 });
   const root = await realpath(space);
@@ -105,39 +127,62 @@ export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT 
   // An upload a crash cut off is still here under its temporary name; it was never a backup's file.
   await rm(incoming, { recursive: true, force: true });
   await mkdir(incoming, { mode: 0o700 });
+  // The one total the limit reads: walked once here, then added to as a file is kept and taken from as a lock goes.
+  let used = (await tally(root)).reduce((sum, { bytes }) => sum + bytes, 0);
+  // Bytes uploads under way have claimed, so uploads side by side can't pass the limit together.
+  let pending = 0;
+  const room = () => (size === undefined ? Infinity : Math.max(0, size - used - pending));
+  trace('the space holds %d bytes; room for %d more', used, room());
 
   // Bytes go to a temporary name, then are linked into place whole: a cut upload leaves nothing (rule 3).
   async function save(req, at) {
     const declared = Number(req.headers['content-length']);
     if (declared > limit) throw new Refused(413, `That is bigger than the ${sizeWords(limit)} a file can be here.`);
+    // restic sends a kept file again after a lost answer: it adds nothing, though its bytes are still checked.
+    const kept = Boolean(await stat(fileOf(root, at)).catch(absent));
+    let held = 0;
+    const hold = (bytes) => {
+      if (kept) return;
+      if (bytes > room()) {
+        trace('refused %s: %d more bytes would pass the limit', at.kind, bytes);
+        throw new Refused(507, FULL);
+      }
+      pending += bytes;
+      held += bytes;
+    };
     const temp = join(incoming, randomBytes(16).toString('hex'));
     const hash = createHash('sha256');
     const handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
     try {
-      let size = 0;
+      // With a Content-Length, a full space refuses before a byte is read; without one, at the chunk that passes it.
+      if (Number.isInteger(declared)) hold(declared);
+      let got = 0;
       for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-        size += chunk.length;
-        if (size > limit) throw new Refused(413, `That is bigger than the ${sizeWords(limit)} a file can be here.`);
+        got += chunk.length;
+        if (got > limit) throw new Refused(413, `That is bigger than the ${sizeWords(limit)} a file can be here.`);
+        if (got > held) hold(got - held);
         hash.update(chunk);
         await handle.write(chunk);
       }
-      if (!req.complete || (Number.isInteger(declared) && size !== declared))
+      if (!req.complete || (Number.isInteger(declared) && got !== declared))
         throw new Refused(400, 'The upload was cut off, so nothing was kept.');
       await handle.sync();
       await handle.close();
-      return await place(temp, at, hash.digest('hex'));
+      return await place(temp, at, hash.digest('hex'), got);
     } catch (error) {
       await handle.close().catch(() => {});
       // A friend's computer going away mid-upload is ordinary: said in the trace, not as a fault.
       if (!req.complete && !(error instanceof Refused)) throw new Refused(400, 'The upload was cut off, so nothing was kept.');
       throw error;
     } finally {
+      pending -= held;
       await rm(temp, { force: true });
     }
   }
 
   // Write-once (rule 2): a name is linked in only if nothing holds it, so no write ever replaces a kept file.
-  async function place(temp, at, digest) {
+  // Only a file linked in counts toward the total: the same bytes sent again add nothing.
+  async function place(temp, at, digest, bytes) {
     if (at.kind !== 'config' && digest !== at.name) {
       trace('refused %s/%s: its bytes hash to %s', at.kind, at.name, digest);
       throw new Refused(400, `Those bytes aren’t ${at.name}: their sha256 is ${digest}.`);
@@ -146,6 +191,7 @@ export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT 
     await mkdir(dirname(file), { recursive: true });
     try {
       await link(temp, file);
+      used += bytes;
       trace('kept %s/%s', at.kind, at.name ?? '');
       return;
     } catch (error) {
@@ -204,13 +250,15 @@ export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT 
         throw new Refused(404, NOT_HERE);
       }
       trace('the host asked how much is used');
-      return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(await usage(root));
+      return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(await usage(root, used, size));
     }
     const at = parsePath(pathname);
     if (!at) {
       trace('refused %s %s: not a path restic makes', req.method, pathname.slice(0, 80));
       throw new Refused(404, NOT_HERE);
     }
+    // On a found config and a 404 alike, so a first run learns the room too, and no id learns anything by it.
+    if (at.kind === 'config' && size !== undefined) res.setHeader(ROOM, room());
     const repo = join(root, at.id);
     if (!at.kind) {
       if (req.method !== 'POST' || searchParams.get('create') !== 'true') throw new Refused(404, NOT_HERE);
@@ -230,7 +278,9 @@ export async function serveSpace({ space, port = SPACE_PORT, limit = BODY_LIMIT 
     }
     if (req.method === 'DELETE' && at.kind === 'locks' && at.name) {
       try {
+        const { size: bytes } = await stat(fileOf(root, at));
         await unlink(fileOf(root, at));
+        used -= bytes;
       } catch (error) {
         if (absent(error) === null) throw new Refused(404, NOT_HERE);
       }

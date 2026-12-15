@@ -29,6 +29,8 @@ cd shoebox
 node shoebox.mjs space --space ~/shoebox-space
 ```
 
+To lend only so much, add `--size 200GB`; without it, there is no limit.
+
 Then, in a second terminal window:
 
 ```sh
@@ -62,8 +64,8 @@ never writes over anything.
 ## Good to know
 
 - **Bea sees how much you store, never what.**
-- **A backup only grows.** Nothing in it can be deleted through svrngs, so
-  ask before you send a friend a lot.
+- **A backup only grows.** Nothing in it can be deleted through svrngs.
+  When Bea's space is full, Shoebox says so and tries again in an hour.
 - **A cut-off upload leaves nothing.** The next run sends it again.
 
 ## How it works

@@ -7,7 +7,8 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { backupOnce, makeCode, openBackupKeep, parseCode, restoreBackup } from '../friend.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { ROOM_MARGIN, backupOnce, makeCode, openBackupKeep, parseCode, restoreBackup } from '../friend.mjs';
 import { ResticFailed, Restic } from '../restic.mjs';
 import { lend, space, stubAsk } from './helpers.mjs';
 
@@ -24,8 +25,8 @@ const files = async (dir) =>
   );
 
 // Ann's folders, her keep folder, and Bea's space reached through a stand-in lend.
-async function friends(t) {
-  const { base, at, root } = await space(t);
+async function friends(t, options) {
+  const { base, at, root } = await space(t, options);
   const through = await lend(t, at);
   const folder = join(base, 'Documents');
   await mkdir(join(folder, 'letters'), { recursive: true });
@@ -110,6 +111,27 @@ test('an away friend is said plainly, before restic runs at all', async (t) => {
     /Bea’s computer is away\. Try again when it’s on\./,
   );
   assert.deepEqual(await readdir(base).then((names) => names.includes('r')), false);
+});
+
+test('a full space is said plainly, before restic runs at all', async (t) => {
+  const { base, folder, keep, ask } = await friends(t, { size: 10e6 });
+  const full = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep, bin: join(base, 'no-restic-here') });
+  assert.deepEqual(full, { is: 'full', words: 'Bea’s space is full. Ask Bea to lend more with --size.' });
+});
+
+// Room enough to start, and 15 MB too little for the backup: it fills partway. The timeout catches a restic retrying.
+const fills = 'a space that fills during a backup ends the run at once, saying so, and keeps nothing partial';
+test(fills, { timeout: 60_000 }, async (t) => {
+  const { root, folder, keep, ask } = await friends(t, { size: ROOM_MARGIN + 5e6 });
+  await writeFile(join(folder, 'video.mov'), randomBytes(ROOM_MARGIN + 20e6));
+  const start = Date.now();
+  const ran = await backupOnce({ ask, friend: 'Bea', folders: [folder], keep });
+  assert.equal(ran.words, 'Bea’s space filled up during this backup. Ask Bea to lend more with --size.');
+  assert.match(ran.code, /^shoebox1-/, 'a first run still gives its code');
+  assert.ok(Date.now() - start < 20_000, `took ${Date.now() - start} ms`);
+  // A pack restic gave up on mid-send is dropped as its connection closes, a moment after restic exits.
+  for (let i = 0; i < 40 && (await readdir(join(root, '.incoming'))).length; i++) await sleep(50);
+  assert.deepEqual(await readdir(join(root, '.incoming')), []);
 });
 
 test('a restore never writes over a folder that is there', async (t) => {

@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { Box, forget, holdKeep, makePreview, openKeep } from './box.mjs';
 import { AWAY_RETRY, HOUR, backupOnce, isFolder, openBackupKeep, restoreBackup, svrngsAsk } from './friend.mjs';
 import { LOOPBACK, serveShoebox } from './server.mjs';
-import { SPACE_PORT, serveSpace } from './space.mjs';
+import { SPACE_PORT, parseSize, serveSpace, sizeWords } from './space.mjs';
 
 const PORT = 4410;
 const clock = (at = new Date()) => at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -17,9 +17,11 @@ const megabytes = (bytes) =>
 
 const USAGE = `Shoebox backs up your computer to a friend's.
 
-  node shoebox.mjs space --space <folder> [--port ${SPACE_PORT}]
+  node shoebox.mjs space --space <folder> [--size 200GB] [--port ${SPACE_PORT}]
   node shoebox.mjs backup <folder>... --to <friend> [--group <group>] [--once]
   node shoebox.mjs restore --code <backup code> --from <friend> [--to <new folder>] [--snapshot latest]
+
+--size caps what friends can store in a space, in MB, GB or TB. Without it, there is no limit.
 
 It also keeps every version of a group's folder, and lends a page to browse them:
 
@@ -110,12 +112,15 @@ function portOf(values, fallback) {
 }
 
 async function runSpace(values) {
-  const server = await serveSpace({ space: values.space, port: portOf(values, SPACE_PORT) }).catch((error) => {
+  const size = parseSize(values.size);
+  const server = await serveSpace({ space: values.space, port: portOf(values, SPACE_PORT), size }).catch((error) => {
     if (error.code !== 'EADDRINUSE') throw error;
     throw new Error(`Port ${values.port ?? SPACE_PORT} is taken. Is a space running already? Choose another with --port.`);
   });
   const port = server.address().port;
   console.log(`Shoebox is lending space in ${server.root}. Friends' backups are kept there, encrypted.`);
+  if (size === undefined) console.log('Lending with no limit. Set one with --size, such as --size 200GB.');
+  else console.log(`Lending up to ${sizeWords(size)}.`);
   console.log('Lend it to your group from another terminal:');
   console.log(`  svrngs share ${port} --program shoebox-space --group <group>`);
   console.log(`See how much it holds at http://${LOOPBACK}:${port}/ (only you can).`);
@@ -180,6 +185,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         preview: { type: 'boolean' },
         help: { type: 'boolean' },
         space: { type: 'string' },
+        size: { type: 'string' },
         to: { type: 'string' },
         from: { type: 'string' },
         group: { type: 'string' },

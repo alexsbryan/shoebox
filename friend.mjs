@@ -9,6 +9,7 @@ import { debuglog } from 'node:util';
 import { nearestReal } from './box.mjs';
 import { JUNK_PATTERNS, inside } from './folder.mjs';
 import { Restic, ResticFailed } from './restic.mjs';
+import { ROOM } from './space.mjs';
 
 const trace = debuglog('shoebox');
 // The name a friend lends the space by: `svrngs share <port> --program shoebox-space`.
@@ -18,6 +19,8 @@ export const HOUR = 60 * 60_000;
 export const AWAY_RETRY = 10 * 60_000;
 // Connect waits about 4 s for an away friend's computer; a slow home link gets well past that.
 const PROBE_WAIT = 60_000;
+// Less room than this is a full space: a pack is about 16 MiB, and restic sends a few at once.
+export const ROOM_MARGIN = 64 * 1024 ** 2;
 const CODE = /^shoebox1-([0-9a-f]{32})-([0-9a-f]{32})$/;
 const CODE_FILE = 'code';
 // Written before the backup is made, renamed to CODE_FILE once it is: a run cut in between finds it and goes on.
@@ -111,10 +114,12 @@ export async function probe(at, id, { wait = PROBE_WAIT } = {}) {
   }
   const refused = res.headers.get('x-svrngs-refused');
   const said = await res.text();
-  trace('the space answered %d%s', res.status, refused ? `, svrngs refused: ${refused}` : '');
-  if (res.ok) return { is: 'there' };
+  // No room header: a space with no limit, or one from before limits. Neither has run out.
+  const room = res.headers.has(ROOM) ? Number(res.headers.get(ROOM)) : Infinity;
+  trace('the space answered %d%s; room %d', res.status, refused ? `, svrngs refused: ${refused}` : '', room);
+  if (res.ok) return { is: 'there', room };
   if (refused === 'away') return { is: 'away' };
-  if (res.status === 404 && !refused) return { is: 'empty' };
+  if (res.status === 404 && !refused) return { is: 'empty', room };
   let words = `it answered ${res.status}`;
   try {
     words = JSON.parse(said).error ?? words;
@@ -165,6 +170,11 @@ export async function backupOnce({ ask, friend, group, folders, keep, bin }) {
   const seen = await probe(at, id);
   if (seen.is === 'away') return { is: 'away', words: `${name}’s computer is away.` };
   if (seen.is === 'unreached') return { is: 'failed', words: `Couldn’t reach ${name}’s space. ${seen.words}` };
+  // restic isn't started at all: a run into a full space would only fail partway.
+  if (seen.room < ROOM_MARGIN) {
+    trace('the space has room for %d bytes, under the %d a run needs', seen.room, ROOM_MARGIN);
+    return { is: 'full', words: `${name}’s space is full. Ask ${name} to lend more with --size.` };
+  }
   const restic = new Restic(keep, bin, { repo: `rest:${new URL(`${id}/`, at)}`, secret: password });
   await restic.check();
   if (seen.is === 'empty') {
@@ -179,6 +189,7 @@ export async function backupOnce({ ask, friend, group, folders, keep, bin }) {
   if (fresh) await rename(join(keep, NEW_CODE_FILE), join(keep, CODE_FILE));
   // Only locks whose process is gone are removed, such as one a run cut off by an outage left.
   await restic.unlock();
+  const made = fresh ? { code } : {};
   let out;
   try {
     out = await restic.run(
@@ -190,6 +201,13 @@ export async function backupOnce({ ask, friend, group, folders, keep, bin }) {
   } catch (error) {
     if (error instanceof ResticFailed && error.code === 12)
       return { is: 'failed', words: `The code in ${join(keep, CODE_FILE)} doesn’t open your backup at ${name}’s.` };
+    // The space answers 507 when it is full; restic words it as in its rest.go, whatever reason phrase came with it.
+    if (error instanceof ResticFailed && /unexpected HTTP response \(507\)/.test(error.message))
+      return {
+        is: 'failed',
+        words: `${name}’s space filled up during this backup. Ask ${name} to lend more with --size.`,
+        ...made,
+      };
     throw error;
   }
   const lines = out.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
@@ -197,7 +215,6 @@ export async function backupOnce({ ask, friend, group, folders, keep, bin }) {
   if (!summary) throw new Error('restic backup gave no summary.');
   const unread = lines.filter((line) => line.message_type === 'error').length;
   const missed = unread ? ` ${unread} file${unread === 1 ? '' : 's'} couldn’t be read.` : '';
-  const made = fresh ? { code } : {};
   const is = summary.snapshot_id ? 'done' : 'unchanged';
   // A folder above the ones backed up changing is a new snapshot too, of a few KB; for the person, nothing changed.
   if (!summary.files_new && !summary.files_changed)
