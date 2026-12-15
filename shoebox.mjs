@@ -15,17 +15,17 @@ const clock = (at = new Date()) => at.toLocaleTimeString([], { hour: 'numeric', 
 const megabytes = (bytes) =>
   bytes < 1024 ** 2 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 
-const USAGE = `Shoebox keeps every version of a group's folder and lends a page to browse them.
-
-  node shoebox.mjs --folder ~/svrngs/<group> --keep ~/shoebox-<group> [--port ${PORT}]
-  node shoebox.mjs --preview
-  node shoebox.mjs forget --keep ~/shoebox-<group> <path in the folder>
-
-Lend space to your group, back up to a friend, and get it back:
+const USAGE = `Shoebox backs up your computer to a friend's.
 
   node shoebox.mjs space --space <folder> [--port ${SPACE_PORT}]
   node shoebox.mjs backup <folder>... --to <friend> [--group <group>] [--once]
-  node shoebox.mjs restore --code <backup code> --from <friend> [--to <new folder>] [--snapshot latest]`;
+  node shoebox.mjs restore --code <backup code> --from <friend> [--to <new folder>] [--snapshot latest]
+
+It also keeps every version of a group's folder, and lends a page to browse them:
+
+  node shoebox.mjs --folder ~/svrngs/<group> --keep ~/shoebox-<group> [--port ${PORT}]
+  node shoebox.mjs --preview
+  node shoebox.mjs forget --keep ~/shoebox-<group> <path in the folder>`;
 
 async function ask(question) {
   const lines = createInterface({ input: process.stdin, output: process.stdout });
