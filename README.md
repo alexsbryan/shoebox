@@ -37,6 +37,10 @@ Then, in a second terminal window:
 svrngs share 4411 --program shoebox-space --group Bookclub
 ```
 
+svrngs lends exactly the command you started, so after changing `--size`,
+run that share line again. To keep the space running after a restart, put
+`svrngs keep 4411 --` in front of the first command.
+
 ## You back up
 
 ```sh

@@ -6,7 +6,7 @@
 #
 # Needs: node 24, restic, sha256sum, and svrngs on PATH (or SVRNGS_BIN=/path/to/svrngs). Run from the repo:
 #   test/svrngs-run.sh all        # setup, space, backup, restore, away, then cleanup
-# or one step at a time: setup | space | backup | restore | away | cleanup
+# or one step at a time: setup | space | backup | restore | away | full | cleanup
 # Everything lives under $W (default ~/scratch/shoebox-run). cleanup stops only the processes this started.
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -148,6 +148,28 @@ away() {
   restore
 }
 
+# Bea lends only a little more than A already stores: the next big backup fills it partway, then the next is refused.
+full() {
+  local port=$(cat "$W/run/space.port") used=$(du -sb "$W/data/space" | cut -f1)
+  say "stop C's svrngs; start A's again"; stop_pid nodeC; start_node A; sleep 8
+  say "B restarts the space with room for 100 MB more than the $used bytes it holds"
+  stop_pid space; sleep 1
+  env $(node_env B) NODE_DEBUG=shoebox node "$REPO/shoebox.mjs" space --space "$W/data/space" --port "$port" \
+    --size "$(( (used + 100000000) / 1000000 ))MB" </dev/null >>"$W/out/space.log" 2>&1 &
+  keep_pid space $!; sleep 1
+  # A new --size is a new command, so svrngs closes the lend until Bea shares it again.
+  sv B share "$port" --program shoebox-space --group "$(cat "$W/run/group")" 2>&1 | tail -2
+  for i in $(seq 25 40); do head -c $((20 * 1024 * 1024)) /dev/urandom > "$W/data/corpus/large/l$i.bin"; done
+  local t0=$(date +%s)
+  shoebox A backup "$W/data/corpus" --to Bea --once
+  say "exit $? after $(( $(date +%s) - t0 )) s (want 1, saying it filled up, well under a minute)"
+  sleep 2; say "no cut upload left in the space: $(ls -A "$W/data/space/.incoming" | wc -l) (want 0)"
+  say "B's page: $(curl -s "http://127.0.0.1:$port/" | head -3 | tr '\n' ' ')"
+  t0=$(date +%s); shoebox A backup "$W/data/corpus" --to Bea --once
+  say "exit $? after $(( $(date +%s) - t0 )) s (want 1, saying the space is full)"
+  rm -f "$W"/data/corpus/large/l{25..40}.bin
+}
+
 cleanup() {
   for f in "$W"/pids/*; do [ -f "$f" ] || continue; echo "stop $(basename "$f") pid $(cat "$f")"; kill "$(cat "$f")" 2>/dev/null; done
   sleep 3
@@ -157,7 +179,7 @@ cleanup() {
 }
 
 case "${1:-}" in
-  setup | space | backup | restore | away | cleanup) "$1" ;;
-  all) setup && space && backup && restore && away; cleanup ;;
+  setup | space | backup | restore | away | full | cleanup) "$1" ;;
+  all) setup && space && backup && restore && away && full; cleanup ;;
   *) sed -n '3,12p' "$0"; exit 2 ;;
 esac
